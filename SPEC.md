@@ -1,0 +1,216 @@
+# Specification: Multi-Agent Fairness Governor (Prototype)
+
+## 1. Problem
+
+When multiple agents (workers) compete for tasks, naive routing (e.g., “first available”) can lead to:
+
+- **Starvation** of some agents
+- Over-allocation to a few agents
+- Difficulty explaining **why** certain agents received more work
+
+This prototype explores a small **Multi-Agent Fairness Governor** that:
+
+- Accepts a set of **tasks** and **agents**
+- Applies simple, explicit **allocation policies** with fairness constraints
+- Produces both an **allocation map** and **metrics** describing fairness
+- Logs a minimal **evidence entry** for each allocation run
+
+The goal is to highlight **governance and transparency** patterns, not to build a full scheduling engine.
+
+---
+
+## 2. Users and Use Cases
+
+### Users
+
+- **Developers / experimenters** working with multi-agent systems (e.g., LLM tools, worker pools).
+- **Architects** exploring how to express simple fairness rules in task allocation.
+
+### Primary use cases (first slice)
+
+1. **Batch task allocation with fairness**
+   - Input: a batch of tasks and a list of agents with capacities or weights.
+   - Output:
+     - Allocation decisions (task → agent)
+     - Fairness metrics (e.g., task distribution, utilization, imbalance indicators).
+
+2. **Evidence of allocation policy behavior**
+   - Each run appends to an evidence log:
+     - Timestamp
+     - Policy configuration identifier
+     - Number of tasks and agents
+     - Simple fairness summary (e.g., “balanced”, “mild_imbalance”, “strong_imbalance”).
+
+---
+
+## 3. Inputs and Outputs
+
+### 3.1 Tasks (Input)
+
+For the first slice, tasks can be represented as a simple structured list, such as JSON:
+
+- `task_id` (string or number)
+- `priority` (e.g., `low`, `normal`, `high`)
+- Optional `group` or `tenant_id` for fairness across tenants (for later extensions)
+
+Example:
+
+```json
+[
+  { "task_id": "t1", "priority": "normal" },
+  { "task_id": "t2", "priority": "high" },
+  { "task_id": "t3", "priority": "normal" },
+  { "task_id": "t4", "priority": "low" }
+]
+```
+
+### 3.2 Agents (Input)
+
+Agents are the workers receiving tasks. For the first slice:
+
+- `agent_id` (string)
+- `weight` (numeric, for weighted fairness; default 1)
+- `capacity` (max tasks for this run; optional)
+
+Example:
+
+```json
+[
+  { "agent_id": "agent-a", "weight": 1 },
+  { "agent_id": "agent-b", "weight": 2 },
+  { "agent_id": "agent-c", "weight": 1 }
+]
+```
+
+### 3.3 Policy Configuration (Input)
+
+For the first slice, a simple JSON or YAML structure describing:
+
+- `strategy`: e.g., `weighted_round_robin` or `fair_share`
+- `respect_priority` (boolean)
+- Optional `max_skew_ratio` (e.g., 2.0 meaning no agent should have >2x tasks of another, if possible).
+
+Example:
+
+```json
+{
+  "strategy": "weighted_round_robin",
+  "respect_priority": true,
+  "max_skew_ratio": 2.0
+}
+```
+
+### 3.4 Allocation Map (Output)
+
+The governor produces an allocation list of task → agent assignments:
+
+```json
+[
+  { "task_id": "t1", "agent_id": "agent-b" },
+  { "task_id": "t2", "agent_id": "agent-a" },
+  { "task_id": "t3", "agent_id": "agent-c" },
+  { "task_id": "t4", "agent_id": "agent-b" }
+]
+```
+
+or a structure keyed by agents:
+
+```json
+{
+  "agent-a": ["t2"],
+  "agent-b": ["t1", "t4"],
+  "agent-c": ["t3"]
+}
+```
+
+### 3.5 Metrics & Fairness Summary (Output)
+
+The governor should compute simple metrics such as:
+
+- `task_count_per_agent`: map of agent → count
+- `max_tasks`: maximum number of tasks assigned to any agent
+- `min_tasks`: minimum number of tasks assigned to any agent
+- `skew_ratio`: `max_tasks / max(1, min_tasks)` (basic fairness indicator)
+
+Based on these, the tool derives a fairness label, e.g.:
+
+- `balanced` (skew_ratio <= 1.5)
+- `mild_imbalance` (skew_ratio > 1.5 and <= `max_skew_ratio`)
+- `strong_imbalance` (skew_ratio > `max_skew_ratio`)
+
+The summary can be returned as JSON and/or a short human-readable paragraph.
+
+### 3.6 Evidence Log (Output)
+
+Each allocation run appends an entry to an evidence log in JSONL or CSV, e.g.:
+
+- `timestamp`
+- `policy_id` or hash of policy configuration
+- `task_count`
+- `agent_count`
+- `skew_ratio`
+- `fairness_label`
+
+Example JSONL:
+
+```json
+{"timestamp":"2025-01-05T12:01:00Z","policy_id":"weighted-rr-v1","task_count":20,"agent_count":3,"skew_ratio":1.33,"fairness_label":"balanced"}
+```
+
+---
+
+## 4. Scope
+
+In scope for the first slice:
+
+- A CLI or simple HTTP endpoint that:
+  - Accepts a tasks file, an agents file, and a policy configuration file
+  - Applies a straightforward allocation algorithm
+  - Returns an allocation map, metrics, and a fairness summary
+- A simple evidence log for each run.
+
+Out of scope for the first slice:
+
+- Continuous/streaming task ingestion
+- Complex preemption or rebalancing mid-run
+- Integration with actual worker processes or queues
+
+---
+
+## 5. Constraints
+
+- Implemented as a small service or CLI in a common language (Node/TypeScript or Python are good options).
+- Must run locally with minimal setup.
+- No employer-specific agent names, queues, or infrastructure details.
+- Task, agent, and policy examples must remain generic.
+
+---
+
+## 6. Policy & Algorithm (First Slice)
+
+For the initial implementation, a simple weighted round-robin is sufficient:
+
+- Expand agent list according to weight (conceptually) or track weights in a pointer.
+- Iterate tasks in priority order (if `respect_priority` is true):
+  - Try to assign each task to the next agent that has not exceeded an optional capacity limit.
+  - Track `task_count_per_agent` as tasks are assigned.
+  - If no agent can accept a task (capacity reached), mark it as unassigned (optional extension).
+
+Policy behavior and constraints should be documented in code comments and/or the README.
+
+---
+
+## 7. Minimal Acceptable First Slice
+
+This prototype is considered “working” when:
+
+- A user can run a command or call an endpoint with a tasks file, an agents file, and a policy configuration file.
+- The tool returns an allocation map, basic metrics (`task_count_per_agent`, `skew_ratio`), and a fairness label (`balanced`, `mild_imbalance`, or `strong_imbalance`).
+- An evidence log entry is appended for each run with timestamp, policy identifier, task and agent counts, and fairness label.
+- There are basic run instructions in `README.md`.
+
+Future enhancements might include:
+
+- Fairness across task groups or tenants.
+- Time-based fairness (e.g., maximum idle time per agent).
+- Integration with a simple visualization (e.g., bar chart of tasks per agent).
