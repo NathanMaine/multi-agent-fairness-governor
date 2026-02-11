@@ -1,0 +1,99 @@
+"""Data models for the Multi-Agent Fairness Governor.
+
+Defines dataclasses for tasks, agents, policy configuration,
+allocation decisions, metrics, and evidence entries.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional
+
+
+# Valid priority levels, ordered from highest to lowest.
+PRIORITY_ORDER = {"high": 0, "normal": 1, "low": 2}
+
+
+@dataclass
+class Task:
+    """A unit of work to be assigned to an agent."""
+
+    task_id: str
+    priority: str = "normal"
+
+    def __post_init__(self) -> None:
+        if self.priority not in PRIORITY_ORDER:
+            raise ValueError(
+                f"Invalid priority '{self.priority}' for task '{self.task_id}'. "
+                f"Must be one of: {', '.join(PRIORITY_ORDER)}"
+            )
+
+
+@dataclass
+class Agent:
+    """A worker that receives task assignments."""
+
+    agent_id: str
+    weight: int = 1
+    capacity: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if self.weight < 1:
+            raise ValueError(
+                f"Agent '{self.agent_id}' weight must be >= 1, got {self.weight}"
+            )
+        if self.capacity is not None and self.capacity < 0:
+            raise ValueError(
+                f"Agent '{self.agent_id}' capacity must be >= 0, got {self.capacity}"
+            )
+
+
+@dataclass
+class PolicyConfig:
+    """Configuration for the allocation policy."""
+
+    strategy: str = "weighted_round_robin"
+    respect_priority: bool = True
+    max_skew_ratio: float = 2.0
+
+    def __post_init__(self) -> None:
+        valid_strategies = ("weighted_round_robin",)
+        if self.strategy not in valid_strategies:
+            raise ValueError(
+                f"Unknown strategy '{self.strategy}'. "
+                f"Must be one of: {', '.join(valid_strategies)}"
+            )
+        if self.max_skew_ratio < 1.0:
+            raise ValueError(
+                f"max_skew_ratio must be >= 1.0, got {self.max_skew_ratio}"
+            )
+
+
+@dataclass
+class AllocationDecision:
+    """A single task-to-agent assignment."""
+
+    task_id: str
+    agent_id: str
+
+
+@dataclass
+class AllocationMetrics:
+    """Fairness metrics for a completed allocation run."""
+
+    task_count_per_agent: dict = field(default_factory=dict)
+    max_tasks: int = 0
+    min_tasks: int = 0
+    skew_ratio: float = 1.0
+    fairness_label: str = "balanced"
+    unassigned_tasks: list = field(default_factory=list)
+
+
+@dataclass
+class EvidenceEntry:
+    """A single evidence log record for an allocation run."""
+
+    timestamp: str
+    policy_id: str
+    task_count: int
+    agent_count: int
+    skew_ratio: float
+    fairness_label: str

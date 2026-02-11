@@ -1,0 +1,5 @@
+[
+  { "agent_id": "agent-a", "weight": 1 },
+  { "agent_id": "agent-b", "weight": 2 },
+  { "agent_id": "agent-c", "weight": 1 }
+]

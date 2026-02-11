@@ -1,0 +1,8 @@
+[
+  { "task_id": "t1", "priority": "normal" },
+  { "task_id": "t2", "priority": "high" },
+  { "task_id": "t3", "priority": "normal" },
+  { "task_id": "t4", "priority": "low" },
+  { "task_id": "t5", "priority": "high" },
+  { "task_id": "t6", "priority": "normal" }
+]

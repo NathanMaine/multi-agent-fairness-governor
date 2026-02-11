@@ -1,0 +1,5 @@
+{
+  "strategy": "weighted_round_robin",
+  "respect_priority": true,
+  "max_skew_ratio": 2.0
+}

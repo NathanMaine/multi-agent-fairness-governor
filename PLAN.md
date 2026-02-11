@@ -1,16 +1,17 @@
 # Plan
 
 - [x] Baseline documentation: README, DISCLAIMER, SPEC, constitution.
-- [ ] Define data shapes and validation for tasks, agents, policy configs, allocations, metrics, and evidence entries.
-- [ ] Implement input loaders for tasks/agents/policy (JSON/YAML) with clear errors.
-- [ ] Implement weighted round-robin allocator with optional priority handling and capacity checks.
-- [ ] Compute metrics (task counts, skew ratio) and derive fairness labels.
-- [ ] Implement evidence logging (append-only JSONL/CSV) with policy id/hash and metrics.
-- [ ] Provide CLI command (e.g., `allocate --tasks <path> --agents <path> --policy <path> [--log <path>] [--out <path>]`).
-- [ ] Add tests and fixtures for loaders, allocator, metrics, and evidence logging.
-- [ ] Add README usage examples once CLI exists.
+- [x] Define data shapes and validation for tasks, agents, policy configs, allocations, metrics, and evidence entries.
+- [x] Implement input loaders for tasks/agents/policy (JSON/YAML) with clear errors.
+- [x] Implement weighted round-robin allocator with optional priority handling and capacity checks.
+- [x] Compute metrics (task counts, skew ratio) and derive fairness labels.
+- [x] Implement evidence logging (append-only JSONL/CSV) with policy id/hash and metrics.
+- [x] Provide CLI command (e.g., `allocate --tasks <path> --agents <path> --policy <path> [--log <path>] [--out <path>]`).
+- [x] Add tests and fixtures for loaders, allocator, metrics, and evidence logging.
+- [x] Add README usage examples once CLI exists.
 
 ## Near-Term Sequence
+
 1. Define models/types and validation for `Task`, `Agent`, `PolicyConfig`, `AllocationDecision`, `AllocationMetrics`, `EvidenceEntry`.
 2. Build loaders for JSON/YAML inputs with friendly validation messages.
 3. Implement weighted round-robin allocator respecting priority ordering and optional capacity.

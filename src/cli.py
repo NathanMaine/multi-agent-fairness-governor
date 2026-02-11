@@ -1,0 +1,102 @@
+"""CLI entry point for the Multi-Agent Fairness Governor.
+
+Usage::
+
+    python -m src.cli allocate \\
+        --tasks fixtures/tasks.json \\
+        --agents fixtures/agents.json \\
+        --policy fixtures/policy.json \\
+        [--log evidence.jsonl] \\
+        [--out allocation.json]
+"""
+
+import json
+import sys
+from typing import Optional
+
+import click
+
+from src.allocator import allocate as run_allocation
+from src.evidence import append_evidence, build_evidence_entry
+from src.loader import load_agents, load_policy, load_tasks
+from src.metrics import compute_metrics
+
+
+@click.group()
+def cli() -> None:
+    """Multi-Agent Fairness Governor -- deterministic task allocation with fairness metrics."""
+
+
+@cli.command()
+@click.option("--tasks", required=True, type=click.Path(exists=True), help="Path to tasks JSON/YAML file.")
+@click.option("--agents", required=True, type=click.Path(exists=True), help="Path to agents JSON/YAML file.")
+@click.option("--policy", required=True, type=click.Path(exists=True), help="Path to policy config JSON/YAML file.")
+@click.option("--log", default=None, type=click.Path(), help="Path to evidence log file (JSONL, append-only).")
+@click.option("--out", default=None, type=click.Path(), help="Path to write allocation output JSON.")
+def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Optional[str]) -> None:
+    """Allocate tasks to agents using the configured policy and report fairness metrics."""
+    # Load inputs.
+    task_list = load_tasks(tasks)
+    agent_list = load_agents(agents)
+    policy_cfg = load_policy(policy)
+
+    # Run allocation.
+    decisions, unassigned = run_allocation(task_list, agent_list, policy_cfg)
+
+    # Compute metrics.
+    metrics = compute_metrics(decisions, agent_list, policy_cfg, unassigned)
+
+    # Build output payload.
+    allocation_output = [
+        {"task_id": d.task_id, "agent_id": d.agent_id} for d in decisions
+    ]
+
+    metrics_output = {
+        "task_count_per_agent": metrics.task_count_per_agent,
+        "max_tasks": metrics.max_tasks,
+        "min_tasks": metrics.min_tasks,
+        "skew_ratio": metrics.skew_ratio,
+        "fairness_label": metrics.fairness_label,
+    }
+    if metrics.unassigned_tasks:
+        metrics_output["unassigned_tasks"] = metrics.unassigned_tasks
+
+    result = {
+        "allocation": allocation_output,
+        "metrics": metrics_output,
+    }
+
+    result_json = json.dumps(result, indent=2)
+
+    # Write to file or stdout.
+    if out:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(result_json + "\n")
+        click.echo(f"Allocation written to {out}")
+    else:
+        click.echo(result_json)
+
+    # Append evidence log if requested.
+    if log:
+        entry = build_evidence_entry(policy_cfg, len(task_list), len(agent_list), metrics)
+        append_evidence(entry, log)
+        click.echo(f"Evidence appended to {log}")
+
+    # Print a short human-readable summary to stderr.
+    click.echo(
+        f"\nSummary: {len(task_list)} tasks allocated to {len(agent_list)} agents "
+        f"(strategy={policy_cfg.strategy}, fairness={metrics.fairness_label}, "
+        f"skew={metrics.skew_ratio})",
+        err=True,
+    )
+
+    if unassigned:
+        click.echo(f"Warning: {len(unassigned)} task(s) could not be assigned: {unassigned}", err=True)
+
+
+def main() -> None:
+    cli()
+
+
+if __name__ == "__main__":
+    main()
