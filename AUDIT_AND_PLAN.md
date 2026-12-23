@@ -1,0 +1,88 @@
+# Audit and Remediation Plan
+
+Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audit-remediation` (local).
+
+## 1. Platform Intent and Definition of Good and Successful Completion
+
+**Intent** (from `README.md`, `SPEC.md`, `PLAN.md`): a local CLI prototype that takes a batch of tasks, a set of agents and a policy, produces a deterministic weighted round-robin allocation, scores its fairness, and appends an evidence record. The stated point is governance and transparency, not scheduling throughput.
+
+**Primary workflow:** `python -m src allocate` (`src/__main__.py`, `src/cli.py`) -> loaders (`src/loader.py`) -> dataclass validation (`src/models.py`) -> allocator (`src/allocator.py`) -> metrics (`src/metrics.py`) -> JSON to stdout or `--out`, optional JSONL evidence via `--log` (`src/evidence.py`).
+
+### a. Core outcome
+1. Valid inputs produce exit code 0 and one JSON document with `allocation` and `metrics`.
+2. Every input task appears exactly once: either in `allocation` or in `metrics.unassigned_tasks`.
+3. No agent receives more tasks than its integer `capacity`.
+4. Identical inputs produce identical allocation and metrics.
+5. `respect_priority: true` orders high, normal, low with input order preserved inside a level; `false` preserves input order.
+
+### b. Reliability and failure semantics
+1. Invalid input fails before any output or evidence is written, with a non-zero exit code and a one-line plain-English message. No Python traceback.
+2. A failed output or evidence write gives a non-zero exit code and says which artifact failed.
+3. Partial completion (unassigned tasks) is visible in the output, the summary and the evidence record.
+4. Retrying a run changes nothing except appending one more evidence line.
+
+### c. Data, security and boundary guarantees
+1. Field types are enforced, never coerced by truthiness (`"false"` is not `false`).
+2. Task and agent identifiers are present, non-empty and unique.
+3. YAML is loaded with `safe_load` only (holds today, `src/loader.py:34`).
+4. No secrets, network access or code execution. File paths come from the local operator, who is trusted.
+
+### d. Operational verification
+1. `python3 -m pytest tests/` passes.
+2. An end-to-end subprocess run parses all of stdout as JSON.
+3. Each evidence line is a standalone JSON object that identifies the policy configuration used and how many tasks were left unassigned.
+
+## 2. Baseline Health (commit `4558dce`)
+
+Environment: Python 3.12.8, pytest 9.0.2, ruff 0.15.2, mypy 1.20.1, click 8.3.1, PyYAML 6.0.3. No CI workflows and no tool config files exist. All commands ran with default settings.
+
+| Check | Command | Result |
+|---|---|---|
+| Tests | `python3 -m pytest tests/ -q` | 59 passed, 0 failed, 0 errors |
+| Lint | `ruff check src tests` | 5 errors, all F401 unused import |
+| Types | `python3 -m mypy src` | 1 error (`loader.py:11`, missing PyYAML stubs) |
+| Types, strict | `python3 -m mypy --strict src` | 4 errors in 2 files |
+| README example | compared to live CLI output | exact match |
+
+## 3. Prioritized Findings
+
+No P0: with well-formed input the allocator meets every core outcome. Each P1 below was reproduced against the real CLI before this file was written. Line numbers refer to commit `4558dce`.
+
+| ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification Method |
+|---|---|---|---|---|---|---|---|
+| F-01 | P1 | SELECTED | Correctness, silent failure | `src/cli.py:83` | With `--log` and no `--out`, `Evidence appended to ...` is printed to stdout after the JSON, so stdout is not parseable. The README evidence example hits this. Existing tests hide it by splitting output on a blank line (`tests/test_cli.py:31`). | Send the message to stderr. | Subprocess test parses all of stdout as JSON. |
+| F-02 | P1 | SELECTED | Contract validation | `src/models.py:38-67`, `src/loader.py:104-106` | `"respect_priority": "false"` is truthy, so priority ordering stays ON. `capacity: 1.5` lets an agent take 2 tasks. `weight: true` is accepted. `max_skew_ratio: NaN` is accepted. String or fractional `weight`, list `priority` and null `max_skew_ratio` crash with `TypeError`. | Enforce types in the dataclasses. | Unit tests per field, valid and invalid. |
+| F-03 | P1 | SELECTED | Data integrity | `src/loader.py:61`, `src/loader.py:87`, `src/allocator.py:60-62` | Duplicate `agent_id` entries merge: a `capacity: 0` entry is silently overridden by a later `capacity: 5`. Duplicate `task_id` is assigned twice. `null` becomes the literal id `"None"`. | Reject null, boolean, container, blank and duplicate ids in the loaders. | Loader tests per case. |
+| F-04 | P1 | SELECTED | Failure semantics | `src/cli.py:38-41`, `src/cli.py:72-83`, `src/loader.py:34` | Bad input or unwritable paths print raw tracebacks. YAML syntax errors carry no file path. A failed `--log` after `--out` does not say that the output was already written. `PLAN.md:5` promises clear errors. | Catch expected errors in the CLI and raise `ClickException`. Wrap YAML and encoding errors with the path. | CLI tests assert exit 1, message text, no traceback. |
+| F-05 | P1 | SELECTED | Governance, silent failure | `src/evidence.py:25`, `src/evidence.py:44-51`, `src/cli.py:87` | With every task unassigned, evidence says `task_count: 2, fairness_label: balanced` and records no drop. `policy_id` is the strategy name, so different policy settings are indistinguishable. The summary says `2 tasks allocated` when 0 were. | Add `unassigned_count` and `policy_hash` to the record (additive). Report assigned of total in the summary. | Unit and CLI tests on record fields and summary text. |
+| F-06 | P2 | DEFERRED | Resource limits | `src/allocator.py:37-39`, `src/allocator.py:72` | The rotation list is materialised as sum of weights, so a weight like `1000000000` exhausts memory. With all agents full, each remaining task scans the whole rotation. | Iterate (agent, remaining weight) pairs instead of expanding, preserving output order. | Golden-order test plus a large-weight test. |
+| F-07 | P2 | DEFERRED | Contract validation | `src/loader.py:61-63`, `src/loader.py:87-89`, `src/loader.py:103-107` | Unknown keys are ignored, so typos such as `respect_priorty` or `wieght` silently apply defaults. | Warn on stderr. Rejecting is a contract change (see D-6). | CLI test for the warning. |
+| F-08 | P2 | DEFERRED | Output safety | `src/cli.py:73-74` | `--out` is not written atomically and may overwrite an input file or collide with `--log`. | Write to a temp file then rename; reject path collisions. | Failure-injection and collision tests. |
+| F-09 | P2 | DEFERRED | Verification blind spot | `TASKS.md:4`, `tests/test_cli.py:97-107`, `tests/test_allocator.py:58` | `TASKS.md` marks expected outputs and YAML fixtures done, but neither exists and no test loads YAML. The capacity CLI test asserts only that a key exists. The determinism test uses `zip` and would pass on empty results. | Add golden fixtures, a YAML fixture and stronger assertions. | The new tests. |
+| F-10 | P3 | DEFERRED | Tooling | repo root | No CI, no pinned dependencies, `pytest` listed as a runtime requirement, the README "Python 3.8+" claim is untested, 5 unused imports, no `types-PyYAML`. | Add CI and dev requirements. | CI run. |
+| F-11 | P3 | DEFERRED | Docs drift | `README.md:19`, `SPEC.md:89` | README lists wait-time metrics and SPEC names a `fair_share` strategy. Neither exists (`fair_share` is rejected with a clear error). | Mark both as future work. | Doc review. |
+| F-12 | P3 | DEFERRED | Robustness | `src/evidence.py:52-53` | No locking for concurrent appends; a log left without a trailing newline corrupts the next record. | Check the trailing byte; document single-writer use. | Truncated-log test. |
+| F-13 | P3 | DEFERRED | Repo hygiene | `.vscode/settings.json:9-12`, `.specify/memory/constitution.md` | Terminal auto-approval is enabled for repo scripts for anyone who opens the repo in VS Code. The speckit constitution is an unfilled template. | Owner decision. | Review. |
+
+## 4. Selected Remediation Batch
+
+F-01, F-02, F-03, F-04, F-05, in that order. Each is done test-first and committed separately.
+
+**Intended behavior changes** (inputs that ran before and are now rejected): non-boolean `respect_priority`, fractional `capacity`, boolean `weight` or `capacity`, `NaN` `max_skew_ratio`, duplicate or blank or null ids. Each of these produced wrong or ambiguous results before. Numeric strings for `max_skew_ratio`, integral floats such as `capacity: 2.0`, and numeric ids are still accepted.
+
+## 5. Deferred Backlog and Open Product Questions
+
+Backlog: F-06 to F-13 above.
+
+Open decisions. None of these were changed, because the repo does not settle the intent or documents the current behavior.
+
+| ID | Question | Current behavior and evidence | Recommendation |
+|---|---|---|---|
+| D-1 | Should fairness account for weights? | `SPEC.md:133` defines skew on raw counts. Weights 1:3 allocated exactly 2:6 are labelled `strong_imbalance`, as is the shipped example (`README.md:121`). | Add a weight-normalised skew beside the raw one and base the label on it. This is the largest intent gap. |
+| D-2 | Should a starved agent ever read as `balanced`? | `max / max(1, min)` (`SPEC.md:133`) gives counts `[1, 0, 0, 0]` a skew of 1.0, and all-unassigned a skew of 0.0, both `balanced`. Starvation is the first problem in `SPEC.md:7`. | Add `starved_agents` to metrics, or define a separate label. |
+| D-3 | What if `max_skew_ratio` is below 1.5? | `SPEC.md:137-139` overlap: with a threshold of 1.0, skew 1.33 is `balanced` although it exceeds the maximum (`src/metrics.py:77`). | Check the threshold first. |
+| D-4 | Should unassigned tasks change the exit code? | Exit 0 with a stderr warning. | Keep 0 by default, add an opt-in `--strict`. |
+| D-5 | Is evidence mandatory? | `SPEC.md:209` says every run appends a record; `PLAN.md:9` and the README make `--log` optional. | Decide which document is right. |
+| D-6 | Reject unknown keys? | Ignored today. `SPEC.md:54` reserves `group` and `tenant_id` on tasks. | Warn first, reject later. |
+| D-7 | Fractional weights? | `SPEC.md:72` says weight is "numeric"; only integers have ever worked. | Keep integers and update the SPEC. |
+| D-8 | Should `max_skew_ratio` constrain allocation? | Used only for labelling; `SPEC.md:91` says "if possible". | Leave as labelling until D-1 is settled. |
