@@ -123,16 +123,16 @@ Tests: `TestWeightedSkew`, `TestWeightedSkewIdleAgents`, `TestWeightedSkewOutput
 
 ## 8. Follow-up: Interleaved Weights (D-9, F-06)
 
-Each task goes to the eligible agent with the smallest `(assigned + 1/2) / weight`, ties to list order (Webster / Sainte-Lague apportionment), replacing the expanded rotation. Smooth weighted round-robin was suggested in D-9; this rule was chosen because it keeps no state beyond the counts and stays proportional when an agent reaches capacity.
+Each task is assigned by the Balinski-Young quota method: among agents below capacity and still short of their weighted share, the smallest `(assigned + 1) / weight` wins, ties to list order. It replaces the expanded rotation. The first version (`20aedeb`) used Webster apportionment, which review showed can exceed a share badly: one agent of weight 100 among 100 of weight 1 received all of a 50-task batch. The quota method bounds the error at under one task.
 
 Measured against the allocator at `4558dce` on random inputs:
 
 | Measure | Before | After |
 |---|---|---|
-| Worst tasks above / below an agent's weighted share (20,000 cases, up to 8 agents, weights 1 to 20) | 17.01 / 16.49 | 1.23 / 1.15 |
+| Worst tasks above / below an agent's weighted share (20,000 cases, up to 8 agents, weights 1 to 20) | 17.01 / 16.49 | 0.99 / 0.99 |
 | Allocation with all weights 1 (20,000 cases) | reference | identical |
 | Allocation with equal weights above 1 (5,000 cases) | reference | 120 identical; blocks now alternate |
 
-Assignments change for the same input whenever a weight is above 1, including the shipped example (counts are unchanged there). 100,000 tasks over 100 agents run in 0.35 s. The large-weight memory problem (F-06) is gone, and `weighted_skew_ratio` is clamped to a finite number for extreme weight ratios.
+Assignments can change for the same input when a weight is above 1, as they do for the shipped example (counts are unchanged there). The under-one-task bound applies while no agent is full. 100,000 tasks over 100 agents run in 1.2 s. The large-weight memory problem (F-06) is gone, and `weighted_skew_ratio` is clamped to a finite number for extreme weight ratios.
 
-Tests: `TestInterleavedWeights`. Suite: 160 passed. Not independently reviewed.
+Tests: `TestInterleavedWeights`. Suite: 163 passed. Review covered `20aedeb`, not the quota method that replaced it.

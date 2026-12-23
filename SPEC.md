@@ -192,13 +192,13 @@ Out of scope for the first slice:
 
 ## 6. Policy & Algorithm (First Slice)
 
-The first slice uses an interleaved weighted round-robin:
+The first slice uses an interleaved weighted round-robin (Balinski-Young quota method):
 
-- Give each task to the eligible agent with the smallest `(assigned + 1/2) / weight` (ties: listed order), so batches of any size split close to proportionally.
-- Iterate tasks in priority order (if `respect_priority` is true):
-  - Try to assign each task to the next agent that has not exceeded an optional capacity limit.
-  - Track `task_count_per_agent` as tasks are assigned.
-  - If no agent can accept a task (capacity reached), mark it as unassigned (optional extension).
+- Iterate tasks in priority order (if `respect_priority` is true).
+- Among agents below capacity that are still short of their weighted share, give the task to the one with the smallest `(assigned + 1) / weight` (ties: listed order).
+- While no agent is full, every agent stays within one task of its share for any batch size.
+- Track `task_count_per_agent` as tasks are assigned.
+- If no agent can accept a task (capacity reached), mark it as unassigned.
 
 Policy behavior and constraints should be documented in code comments and/or the README.
 

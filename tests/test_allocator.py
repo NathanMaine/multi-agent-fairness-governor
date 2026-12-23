@@ -192,14 +192,22 @@ class TestInterleavedWeights:
         assert (seq.count(0), seq.count(1)) == (5, 5)
 
     def test_heavier_agent_is_interleaved_in_a_fixed_order(self):
-        assert _sequence([1, 3], 8) == [1, 0, 1, 1, 1, 0, 1, 1]
+        assert _sequence([1, 3], 8) == [1, 1, 0, 1, 1, 1, 0, 1]
 
-    @pytest.mark.parametrize("weights", [(1, 1), (1, 3), (2, 5), (10, 1), (7, 9)])
-    def test_two_agents_stay_within_half_a_task_of_their_share(self, weights):
-        seq = _sequence(list(weights), 3 * sum(weights))
-        for n in range(1, len(seq) + 1):
-            share = n * weights[0] / sum(weights)
-            assert abs(seq[:n].count(0) - share) <= 0.5, n
+    def test_heavy_agent_among_many_light_ones_gets_only_its_share(self):
+        assert _sequence([100] + [1] * 100, 50).count(0) == 25
+
+    @pytest.mark.parametrize(
+        "weights",
+        [[1, 3], [7, 9], [3, 1, 5, 2], [20] + [1] * 7, [1] + [10] * 9, [40] + [1] * 30],
+    )
+    def test_every_agent_stays_within_one_task_of_its_share(self, weights):
+        seq = _sequence(weights, 2 * sum(weights))
+        counts = [0] * len(weights)
+        for n, chosen in enumerate(seq, 1):
+            counts[chosen] += 1
+            for count, weight in zip(counts, weights):
+                assert abs(count - n * weight / sum(weights)) < 1, (n, counts)
 
     def test_multiple_of_weight_sum_is_exact(self):
         seq = _sequence([3, 1, 5, 2], 22)
@@ -208,6 +216,10 @@ class TestInterleavedWeights:
     def test_remaining_agents_stay_proportional_when_one_is_full(self):
         seq = _sequence([5, 2, 1], 12, capacities=[0, None, None])
         assert [seq.count(i) for i in range(3)] == [0, 8, 4]
+
+    def test_agent_filling_mid_batch_leaves_the_rest_proportional(self):
+        seq = _sequence([5, 2, 1], 15, capacities=[3, None, None])
+        assert [seq.count(i) for i in range(3)] == [3, 8, 4]
 
     def test_very_large_weights_do_not_exhaust_memory(self):
         seq = _sequence([10**19, 10**19], 4)

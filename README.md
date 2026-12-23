@@ -104,8 +104,8 @@ Each run appends a single JSONL line containing the timestamp, policy identifier
   "allocation": [
     { "task_id": "t2", "agent_id": "agent-b" },
     { "task_id": "t5", "agent_id": "agent-a" },
-    { "task_id": "t1", "agent_id": "agent-c" },
-    { "task_id": "t3", "agent_id": "agent-b" },
+    { "task_id": "t1", "agent_id": "agent-b" },
+    { "task_id": "t3", "agent_id": "agent-c" },
     { "task_id": "t6", "agent_id": "agent-b" },
     { "task_id": "t4", "agent_id": "agent-a" }
   ],
@@ -137,10 +137,10 @@ python -m pytest tests/ -v
 The allocator uses a **weighted round-robin** strategy:
 
 1. If `respect_priority` is enabled in the policy, tasks are sorted by priority (high > normal > low). Within the same priority level, original order is preserved (stable sort).
-2. Each task goes to the agent with the smallest `(assigned + 1/2) / weight` among those below capacity; ties go to the agent listed first. This is the Webster (Sainte-Lague) apportionment rule. For example, agents `[A(w=1), B(w=2), C(w=1)]` receive tasks in the order `B, A, C, B`, then repeat.
+2. Each task is assigned by the Balinski-Young quota method. Among agents below capacity, only those still short of their weighted share of the new total are candidates. The one with the smallest `(assigned + 1) / weight` wins; ties go to the agent listed first. For example, agents `[A(w=1), B(w=2), C(w=1)]` receive tasks in the order `B, A, B, C`, then repeat.
 3. If no agent can accept a task (all at capacity), the task is marked as unassigned.
 
-Heavier agents are interleaved with lighter ones, so a batch of any size is split close to proportionally, and a batch that is a whole multiple of the sum of the weights is split exactly (capacity permitting). With equal weights the order is plain round-robin. Versions before this rule filled each agent's whole weight block in turn, so they assign different agents to the same tasks whenever a weight is above 1.
+While no agent is at capacity, every agent stays within one task of its weighted share for any batch size, and a batch that is a whole multiple of the sum of the weights is split exactly. Once an agent is full, the remaining work is shared among the others by weight. With equal weights the order is plain round-robin. Earlier versions filled each agent's whole weight block in turn, so the same input can now be assigned differently when a weight is above 1.
 
 The allocator is **deterministic**: given the same inputs, it always produces the same output.
 
