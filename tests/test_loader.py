@@ -140,3 +140,19 @@ class TestLoadPolicy:
                 assert policy.max_skew_ratio == 2.0
             finally:
                 os.unlink(f.name)
+
+
+class TestPolicyTypesFromFile:
+    @pytest.mark.parametrize(
+        "body, message",
+        [
+            ({"respect_priority": "false"}, "respect_priority must be true or false"),
+            ({"max_skew_ratio": None}, "max_skew_ratio must be a number"),
+            ({"max_skew_ratio": True}, "max_skew_ratio must be a number"),
+        ],
+    )
+    def test_wrong_type_raises(self, tmp_path, body, message):
+        path = tmp_path / "policy.json"
+        path.write_text(json.dumps(body))
+        with pytest.raises(ValueError, match=message):
+            load_policy(str(path))

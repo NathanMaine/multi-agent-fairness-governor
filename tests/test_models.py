@@ -88,3 +88,40 @@ class TestEvidenceEntry:
         assert e.policy_id == "weighted_round_robin"
         assert e.task_count == 10
         assert e.agent_count == 3
+
+
+class TestFieldTypes:
+    """Wrong types must be rejected, never coerced by truthiness or crash later."""
+
+    @pytest.mark.parametrize("value", ["false", "true", 0, 1, None])
+    def test_respect_priority_must_be_boolean(self, value):
+        with pytest.raises(ValueError, match="respect_priority must be true or false"):
+            PolicyConfig(respect_priority=value)
+
+    @pytest.mark.parametrize("value", [1.5, "2", True, None, float("nan"), float("inf")])
+    def test_weight_must_be_integer(self, value):
+        with pytest.raises(ValueError, match="weight must be an integer"):
+            Agent(agent_id="a1", weight=value)
+
+    @pytest.mark.parametrize("value", [1.5, "3", False, float("nan")])
+    def test_capacity_must_be_integer(self, value):
+        with pytest.raises(ValueError, match="capacity must be an integer"):
+            Agent(agent_id="a1", capacity=value)
+
+    def test_integral_floats_are_converted_to_int(self):
+        a = Agent(agent_id="a1", weight=2.0, capacity=3.0)
+        assert (a.weight, a.capacity) == (2, 3)
+        assert type(a.weight) is int and type(a.capacity) is int
+
+    @pytest.mark.parametrize("value", [None, "abc", True, [], float("nan")])
+    def test_max_skew_ratio_must_be_a_number(self, value):
+        with pytest.raises(ValueError, match="max_skew_ratio must be a number"):
+            PolicyConfig(max_skew_ratio=value)
+
+    def test_numeric_string_max_skew_ratio_still_accepted(self):
+        assert PolicyConfig(max_skew_ratio="2.5").max_skew_ratio == 2.5
+
+    @pytest.mark.parametrize("value", [["high"], {"p": 1}, None, 1])
+    def test_non_string_priority_raises_value_error(self, value):
+        with pytest.raises(ValueError, match="Invalid priority"):
+            Task(task_id="t1", priority=value)

@@ -103,5 +103,5 @@ def load_policy(path: str) -> PolicyConfig:
     return PolicyConfig(
         strategy=data.get("strategy", "weighted_round_robin"),
         respect_priority=data.get("respect_priority", True),
-        max_skew_ratio=float(data.get("max_skew_ratio", 2.0)),
+        max_skew_ratio=data.get("max_skew_ratio", 2.0),
     )

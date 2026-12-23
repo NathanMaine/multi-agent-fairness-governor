@@ -4,12 +4,22 @@ Defines dataclasses for tasks, agents, policy configuration,
 allocation decisions, metrics, and evidence entries.
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Optional
 
 
 # Valid priority levels, ordered from highest to lowest.
 PRIORITY_ORDER = {"high": 0, "normal": 1, "low": 2}
+
+
+def _as_int(value: object, label: str) -> int:
+    """Return *value* as an int. Integral floats pass; bools and strings do not."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    raise ValueError(f"{label} must be an integer, got {value!r}")
 
 
 @dataclass
@@ -20,7 +30,7 @@ class Task:
     priority: str = "normal"
 
     def __post_init__(self) -> None:
-        if self.priority not in PRIORITY_ORDER:
+        if not isinstance(self.priority, str) or self.priority not in PRIORITY_ORDER:
             raise ValueError(
                 f"Invalid priority '{self.priority}' for task '{self.task_id}'. "
                 f"Must be one of: {', '.join(PRIORITY_ORDER)}"
@@ -36,6 +46,9 @@ class Agent:
     capacity: Optional[int] = None
 
     def __post_init__(self) -> None:
+        self.weight = _as_int(self.weight, f"Agent '{self.agent_id}' weight")
+        if self.capacity is not None:
+            self.capacity = _as_int(self.capacity, f"Agent '{self.agent_id}' capacity")
         if self.weight < 1:
             raise ValueError(
                 f"Agent '{self.agent_id}' weight must be >= 1, got {self.weight}"
@@ -61,6 +74,17 @@ class PolicyConfig:
                 f"Unknown strategy '{self.strategy}'. "
                 f"Must be one of: {', '.join(valid_strategies)}"
             )
+        if not isinstance(self.respect_priority, bool):
+            raise ValueError(
+                f"respect_priority must be true or false, got {self.respect_priority!r}"
+            )
+        try:
+            ratio = float(self.max_skew_ratio)
+        except (TypeError, ValueError, OverflowError):
+            ratio = math.nan
+        if isinstance(self.max_skew_ratio, bool) or math.isnan(ratio):
+            raise ValueError(f"max_skew_ratio must be a number, got {self.max_skew_ratio!r}")
+        self.max_skew_ratio = ratio
         if self.max_skew_ratio < 1.0:
             raise ValueError(
                 f"max_skew_ratio must be >= 1.0, got {self.max_skew_ratio}"
