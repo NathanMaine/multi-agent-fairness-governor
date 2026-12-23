@@ -35,10 +35,13 @@ def cli() -> None:
 @click.option("--out", default=None, type=click.Path(), help="Path to write allocation output JSON.")
 def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Optional[str]) -> None:
     """Allocate tasks to agents using the configured policy and report fairness metrics."""
-    # Load inputs.
-    task_list = load_tasks(tasks)
-    agent_list = load_agents(agents)
-    policy_cfg = load_policy(policy)
+    # Load inputs. Nothing is written until all three are valid.
+    try:
+        task_list = load_tasks(tasks)
+        agent_list = load_agents(agents)
+        policy_cfg = load_policy(policy)
+    except (ValueError, OSError, ImportError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
     # Run allocation.
     decisions, unassigned = run_allocation(task_list, agent_list, policy_cfg)
@@ -70,8 +73,11 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
 
     # Write to file or stdout.
     if out:
-        with open(out, "w", encoding="utf-8") as f:
-            f.write(result_json + "\n")
+        try:
+            with open(out, "w", encoding="utf-8") as f:
+                f.write(result_json + "\n")
+        except OSError as exc:
+            raise click.ClickException(f"Could not write allocation output to {out}: {exc}") from exc
         click.echo(f"Allocation written to {out}")
     else:
         click.echo(result_json)
@@ -79,7 +85,12 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
     # Append evidence log if requested.
     if log:
         entry = build_evidence_entry(policy_cfg, len(task_list), len(agent_list), metrics)
-        append_evidence(entry, log)
+        try:
+            append_evidence(entry, log)
+        except OSError as exc:
+            raise click.ClickException(
+                f"Allocation output was already produced, but evidence was not recorded in {log}: {exc}"
+            ) from exc
         click.echo(f"Evidence appended to {log}", err=True)
 
     # Print a short human-readable summary to stderr.

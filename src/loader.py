@@ -20,7 +20,10 @@ def _read_file(path: str) -> str:
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Input file not found: {path}")
-    return p.read_text(encoding="utf-8")
+    try:
+        return p.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"File {path} is not valid UTF-8: {exc}") from exc
 
 
 def _parse(path: str, text: str) -> object:
@@ -31,7 +34,11 @@ def _parse(path: str, text: str) -> object:
             raise ImportError(
                 "PyYAML is required to load YAML files. Install it with: pip install pyyaml"
             )
-        return yaml.safe_load(text)
+        try:
+            return yaml.safe_load(text)
+        except (yaml.YAMLError, ValueError) as exc:
+            detail = " ".join(str(exc).split())  # PyYAML messages span several lines.
+            raise ValueError(f"Failed to parse YAML from {path}: {detail}") from exc
     # Default to JSON for .json or any other extension.
     try:
         return json.loads(text)

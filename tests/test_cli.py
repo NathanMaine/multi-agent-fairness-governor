@@ -134,3 +134,65 @@ class TestStdoutContract:
         output = json.loads(proc.stdout)
         assert len(output["allocation"]) == 6
         assert "Evidence appended to" in proc.stderr
+
+
+class TestCliErrors:
+    """Expected failures give one plain message, exit 1, and no traceback."""
+
+    @staticmethod
+    def _allocate(tasks="fixtures/tasks.json", agents="fixtures/agents.json", extra=()):
+        return run_module(
+            "allocate",
+            "--tasks", str(tasks),
+            "--agents", str(agents),
+            "--policy", "fixtures/policy.json",
+            *extra,
+        )
+
+    @staticmethod
+    def _assert_clean_error(proc, *fragments):
+        assert proc.returncode == 1
+        assert "Traceback" not in proc.stderr
+        lines = proc.stderr.strip().splitlines()
+        assert len(lines) == 1, proc.stderr
+        assert lines[0].startswith("Error: ")
+        for fragment in fragments:
+            assert fragment in lines[0]
+
+    @pytest.mark.parametrize(
+        "name, content, fragment",
+        [
+            ("t.json", b'[{"priority": "high"}]', "missing required field 'task_id'"),
+            ("t.json", b"not json", "Failed to parse JSON"),
+            ("t.yaml", b"- task_id: [unclosed\n", "Failed to parse YAML"),
+            ("t.yaml", b"- task_id: 2026-13-45\n", "Failed to parse YAML"),
+            ("t.json", b"\xff\xfe\x00", "is not valid UTF-8"),
+        ],
+    )
+    def test_bad_tasks_file(self, tmp_path, name, content, fragment):
+        path = tmp_path / name
+        path.write_bytes(content)
+        log = tmp_path / "evidence.jsonl"
+        proc = self._allocate(tasks=path, extra=["--log", str(log)])
+        self._assert_clean_error(proc, fragment)
+        assert proc.stdout == ""
+        assert not log.exists()
+
+    def test_bad_agent_field(self, tmp_path):
+        path = tmp_path / "agents.json"
+        path.write_text('[{"agent_id": "a", "weight": "2"}]')
+        self._assert_clean_error(self._allocate(agents=path), "weight must be an integer")
+
+    def test_input_path_is_a_directory(self, tmp_path):
+        self._assert_clean_error(self._allocate(tasks=tmp_path), str(tmp_path))
+
+    def test_unwritable_out(self, tmp_path):
+        out = tmp_path / "missing" / "out.json"
+        proc = self._allocate(extra=["--out", str(out)])
+        self._assert_clean_error(proc, "Could not write allocation output", str(out))
+
+    def test_failed_evidence_says_output_was_already_produced(self, tmp_path):
+        out = tmp_path / "out.json"
+        proc = self._allocate(extra=["--out", str(out), "--log", str(tmp_path)])
+        self._assert_clean_error(proc, "evidence was not recorded", str(tmp_path))
+        assert out.exists()
