@@ -76,12 +76,14 @@ def compute_metrics(
 def _weighted_skew(counts: Dict[str, int], weights: Dict[str, int]) -> float:
     """Return the ratio of the highest to the lowest load per unit of weight.
 
-    As in ``skew_ratio``, the minimum counts an idle agent as holding one task,
-    so equal weights give exactly ``skew_ratio``. Fractions keep a boundary
+    The lowest load is floored at one task on the heaviest agent, the smallest
+    non-zero load possible. Equal weights therefore give exactly ``skew_ratio``,
+    and an idle light agent cannot pass as loaded. Fractions keep a boundary
     value such as 1.5 from drifting over the threshold through float rounding.
     """
     highest = max(Fraction(n, weights.get(a, 1)) for a, n in counts.items())
-    lowest = min(Fraction(max(1, n), weights.get(a, 1)) for a, n in counts.items())
+    floor = Fraction(1, max(weights.values(), default=1))
+    lowest = max(floor, min(Fraction(n, weights.get(a, 1)) for a, n in counts.items()))
     return float(highest / lowest)
 
 

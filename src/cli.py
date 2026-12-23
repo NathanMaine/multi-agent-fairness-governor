@@ -24,7 +24,7 @@ from src.metrics import compute_metrics
 
 def _error(message: str) -> click.ClickException:
     """Build a CLI error that always fits on one line."""
-    return click.ClickException(" ".join(message.split()))
+    return click.ClickException(" ".join(message.splitlines()))
 
 
 @click.group()

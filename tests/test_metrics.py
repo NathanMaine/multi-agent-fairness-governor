@@ -139,3 +139,15 @@ class TestWeightedSkew:
 
     def test_no_agents_defaults_to_one(self):
         assert compute_metrics([], [], PolicyConfig()).weighted_skew_ratio == 1.0
+
+
+class TestWeightedSkewIdleAgents:
+    @pytest.mark.parametrize("tasks, expected", [(15, 15.0), (20, 20.0)])
+    def test_idle_light_agent_is_not_reported_balanced(self, tasks, expected):
+        m = _metrics([(10, tasks), (1, 0)])
+        assert m.weighted_skew_ratio == expected
+        assert m.fairness_label == "strong_imbalance"
+
+    def test_one_task_on_the_heaviest_agent_is_balanced(self):
+        m = _metrics([(10, 1), (1, 0)])
+        assert m.weighted_skew_ratio == 1.0

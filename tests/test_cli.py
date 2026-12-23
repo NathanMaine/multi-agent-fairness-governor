@@ -269,3 +269,10 @@ class TestWeightedSkewOutput:
         record = json.loads(log.read_text())
         assert record["weighted_skew_ratio"] == 2.0
         assert record["fairness_label"] == "mild_imbalance"
+
+
+def test_error_message_keeps_repeated_spaces_in_paths(tmp_path):
+    path = tmp_path / "two  spaces.json"
+    path.write_text("not json")
+    proc = TestCliErrors._allocate(tasks=path)
+    TestCliErrors._assert_clean_error(proc, "two  spaces.json")

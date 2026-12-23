@@ -131,7 +131,7 @@ The governor should compute simple metrics such as:
 - `max_tasks`: maximum number of tasks assigned to any agent
 - `min_tasks`: minimum number of tasks assigned to any agent
 - `skew_ratio`: `max_tasks / max(1, min_tasks)` (raw counts, ignores weight)
-- `weighted_skew_ratio`: `max(count / weight) / min(max(1, count) / weight)` (fairness indicator)
+- `weighted_skew_ratio`: `max(count / weight) / max(min(count / weight), 1 / max_weight)` (fairness indicator)
 
 Based on these, the tool derives a fairness label, e.g.:
 

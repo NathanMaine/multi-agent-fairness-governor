@@ -90,6 +90,7 @@ Open decisions. None of these were changed, because the repo does not settle the
 | D-6 | Reject unknown keys? | Ignored today. `SPEC.md:54` reserves `group` and `tenant_id` on tasks. | Warn first, reject later. |
 | D-7 | Fractional weights? | `SPEC.md:72` says weight is "numeric"; only integers have ever worked. | Keep integers and update the SPEC. |
 | D-8 | Should `max_skew_ratio` constrain allocation? | Used only for labelling; `SPEC.md` 3.3 says "if possible". | D-1 is settled, so this can now be decided. |
+| D-9 | Should the allocator interleave weights? | Weights 10 and 10 with 10 tasks give 10/0 (`_build_rotation` in `src/allocator.py`), although 5/5 is possible. | Use smooth weighted round-robin. It changes allocation output, so confirm first. |
 
 ## 6. Post-Remediation Health
 
@@ -108,12 +109,12 @@ Open decisions. None of these were changed, because the repo does not settle the
 
 ## 7. Follow-up: Weighted Skew (D-1)
 
-`weighted_skew_ratio = max(count / weight) / min(max(1, count) / weight)`. The count, not the load, is floored at 1, so equal weights give exactly `skew_ratio`. It is computed with exact fractions so that a value on a label boundary is not moved by float rounding.
+`weighted_skew_ratio = max(count / weight) / max(min(count / weight), 1 / max_weight)`. The floor is one task on the heaviest agent, so equal weights give exactly `skew_ratio`. The first version (`19548e3`) floored each idle agent at one task of its own weight, which labelled a 15/0 split on weights 10:1 `balanced`; review found it. It is computed with exact fractions so that a value on a label boundary is not moved by float rounding.
 
 Effects:
 - The shipped example changes from `strong_imbalance` to `mild_imbalance` (loads 2, 1.5 and 1 per unit of weight).
 - Equal raw counts on unequal weights, which read as `balanced` before, can now be imbalanced.
 - Output, stderr summary and evidence records gain the new value. Evidence lines without it used the raw ratio for their label.
-- A batch smaller than the sum of the weights can read as imbalanced from rounding alone. Capacity limits are not adjusted for.
+- The allocator fills weight blocks in turn, so a batch that is not a whole multiple of the sum of the weights can read as imbalanced (see D-9). Capacity limits are not adjusted for.
 
-Tests: `TestWeightedSkew`, `TestWeightedSkewOutput`. Suite: 145 passed.
+Tests: `TestWeightedSkew`, `TestWeightedSkewIdleAgents`, `TestWeightedSkewOutput`. Suite: 149 passed.
