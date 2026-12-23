@@ -95,7 +95,7 @@ python -m src allocate \
   --log evidence.jsonl
 ```
 
-Each run appends a single JSONL line containing the timestamp, policy identifier, task/agent counts, skew ratio, and fairness label.
+Each run appends a single JSONL line containing the timestamp, policy identifier (`policy_id`, the strategy name), a SHA-256 digest of all policy settings (`policy_hash`), task and agent counts, the number of tasks left unassigned (`unassigned_count`), skew ratio, and fairness label. Read `fairness_label` together with `unassigned_count`: the label describes only the tasks that were assigned.
 
 ### Example output
 

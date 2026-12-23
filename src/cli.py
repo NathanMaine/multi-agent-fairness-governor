@@ -95,7 +95,7 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
 
     # Print a short human-readable summary to stderr.
     click.echo(
-        f"\nSummary: {len(task_list)} tasks allocated to {len(agent_list)} agents "
+        f"\nSummary: {len(decisions)} of {len(task_list)} tasks allocated to {len(agent_list)} agents "
         f"(strategy={policy_cfg.strategy}, fairness={metrics.fairness_label}, "
         f"skew={metrics.skew_ratio})",
         err=True,

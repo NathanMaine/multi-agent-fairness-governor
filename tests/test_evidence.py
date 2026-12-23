@@ -71,3 +71,30 @@ class TestAppendEvidence:
 
             append_evidence(entry, log_path)
             assert os.path.exists(log_path)
+
+
+class TestEvidenceExplainsRun:
+    """The record must show dropped work and which policy settings applied."""
+
+    @staticmethod
+    def _entry(policy=None, unassigned=()):
+        metrics = AllocationMetrics(unassigned_tasks=list(unassigned))
+        return build_evidence_entry(policy or PolicyConfig(), 3, 1, metrics)
+
+    def test_unassigned_count_recorded(self, tmp_path):
+        log = tmp_path / "evidence.jsonl"
+        append_evidence(self._entry(unassigned=["t2", "t3"]), str(log))
+        record = json.loads(log.read_text())
+        assert record["unassigned_count"] == 2
+        assert record["policy_hash"].startswith("sha256:")
+        assert record["policy_id"] == "weighted_round_robin"
+
+    @pytest.mark.parametrize(
+        "changed", [{"respect_priority": False}, {"max_skew_ratio": 3.0}]
+    )
+    def test_policy_hash_changes_with_any_setting(self, changed):
+        assert self._entry().policy_hash != self._entry(PolicyConfig(**changed)).policy_hash
+
+    def test_policy_hash_is_stable_across_equivalent_spellings(self):
+        hashes = {self._entry(PolicyConfig(max_skew_ratio=v)).policy_hash for v in (2, 2.0, "2.0")}
+        assert len(hashes) == 1

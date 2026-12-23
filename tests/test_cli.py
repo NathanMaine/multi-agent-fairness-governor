@@ -196,3 +196,20 @@ class TestCliErrors:
         proc = self._allocate(extra=["--out", str(out), "--log", str(tmp_path)])
         self._assert_clean_error(proc, "evidence was not recorded", str(tmp_path))
         assert out.exists()
+
+
+class TestPartialCompletion:
+    def test_dropped_tasks_show_in_summary_and_evidence(self, tmp_path):
+        agents = tmp_path / "agents.json"
+        agents.write_text('[{"agent_id": "a", "capacity": 0}]')
+        log = tmp_path / "evidence.jsonl"
+        proc = run_module(
+            "allocate",
+            "--tasks", "fixtures/tasks.json",
+            "--agents", str(agents),
+            "--policy", "fixtures/policy.json",
+            "--log", str(log),
+        )
+        assert proc.returncode == 0
+        assert "Summary: 0 of 6 tasks allocated" in proc.stderr
+        assert json.loads(log.read_text())["unassigned_count"] == 6

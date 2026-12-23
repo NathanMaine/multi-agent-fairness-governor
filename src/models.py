@@ -121,3 +121,5 @@ class EvidenceEntry:
     agent_count: int
     skew_ratio: float
     fairness_label: str
+    unassigned_count: int = 0
+    policy_hash: str = ""

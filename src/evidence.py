@@ -1,14 +1,23 @@
 """Evidence logging for allocation runs.
 
 Each run appends a single JSONL line to the evidence log file containing
-the timestamp, policy identifier, counts, skew ratio, and fairness label.
+the timestamp, policy identifier and hash, counts (including unassigned
+tasks), skew ratio, and fairness label.
 """
 
+import hashlib
 import json
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
 from src.models import AllocationMetrics, EvidenceEntry, PolicyConfig
+
+
+def _hash_policy(policy: PolicyConfig) -> str:
+    """Return a stable digest of every policy setting."""
+    canonical = json.dumps(asdict(policy), sort_keys=True)
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def build_evidence_entry(
@@ -19,8 +28,8 @@ def build_evidence_entry(
 ) -> EvidenceEntry:
     """Create an evidence entry from the current run's data.
 
-    The ``policy_id`` is derived from the strategy name.  A future enhancement
-    could hash the full policy configuration for a more unique identifier.
+    ``policy_id`` is the strategy name. ``policy_hash`` distinguishes runs that
+    share a strategy but differ in any other setting.
     """
     policy_id = policy.strategy
     return EvidenceEntry(
@@ -30,6 +39,8 @@ def build_evidence_entry(
         agent_count=agent_count,
         skew_ratio=metrics.skew_ratio,
         fairness_label=metrics.fairness_label,
+        unassigned_count=len(metrics.unassigned_tasks),
+        policy_hash=_hash_policy(policy),
     )
 
 
@@ -48,6 +59,8 @@ def append_evidence(entry: EvidenceEntry, log_path: str) -> None:
         "agent_count": entry.agent_count,
         "skew_ratio": entry.skew_ratio,
         "fairness_label": entry.fairness_label,
+        "unassigned_count": entry.unassigned_count,
+        "policy_hash": entry.policy_hash,
     }
     with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")

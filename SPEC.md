@@ -146,15 +146,17 @@ Each allocation run appends an entry to an evidence log in JSONL or CSV, e.g.:
 
 - `timestamp`
 - `policy_id` or hash of policy configuration
+- `policy_hash`: digest of all policy settings
 - `task_count`
 - `agent_count`
+- `unassigned_count`: tasks no agent could accept
 - `skew_ratio`
 - `fairness_label`
 
 Example JSONL:
 
 ```json
-{"timestamp":"2025-01-05T12:01:00Z","policy_id":"weighted-rr-v1","task_count":20,"agent_count":3,"skew_ratio":1.33,"fairness_label":"balanced"}
+{"timestamp":"2025-01-05T12:01:00Z","policy_id":"weighted-rr-v1","task_count":20,"agent_count":3,"skew_ratio":1.33,"fairness_label":"balanced","unassigned_count":0,"policy_hash":"sha256:..."}
 ```
 
 ---
