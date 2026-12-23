@@ -64,6 +64,7 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
         "max_tasks": metrics.max_tasks,
         "min_tasks": metrics.min_tasks,
         "skew_ratio": metrics.skew_ratio,
+        "weighted_skew_ratio": metrics.weighted_skew_ratio,
         "fairness_label": metrics.fairness_label,
     }
     if metrics.unassigned_tasks:
@@ -102,7 +103,7 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
     click.echo(
         f"\nSummary: {len(decisions)} of {len(task_list)} tasks allocated to {len(agent_list)} agents "
         f"(strategy={policy_cfg.strategy}, fairness={metrics.fairness_label}, "
-        f"skew={metrics.skew_ratio})",
+        f"skew={metrics.skew_ratio}, weighted_skew={metrics.weighted_skew_ratio})",
         err=True,
     )
 

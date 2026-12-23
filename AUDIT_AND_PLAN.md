@@ -82,14 +82,14 @@ Open decisions. None of these were changed, because the repo does not settle the
 
 | ID | Question | Current behavior and evidence | Recommendation |
 |---|---|---|---|
-| D-1 | Should fairness account for weights? | `SPEC.md:133` defines skew on raw counts. Weights 1:3 allocated exactly 2:6 are labelled `strong_imbalance`, as is the shipped example (`README.md:121`). | Add a weight-normalised skew beside the raw one and base the label on it. This is the largest intent gap. |
-| D-2 | Should a starved agent ever read as `balanced`? | `max / max(1, min)` (`SPEC.md:133`) gives counts `[1, 0, 0, 0]` a skew of 1.0, and all-unassigned a skew of 0.0, both `balanced`. Starvation is the first problem in `SPEC.md:7`. | Add `starved_agents` to metrics, or define a separate label. |
-| D-3 | What if `max_skew_ratio` is below 1.5? | `SPEC.md:137-139` overlap: with a threshold of 1.0, skew 1.33 is `balanced` although it exceeds the maximum (`src/metrics.py:77`). | Check the threshold first. |
+| D-1 | Should fairness account for weights? | **Resolved 2026-12-23:** yes. `weighted_skew_ratio` was added and `fairness_label` is derived from it. `skew_ratio` is unchanged. | Done. See section 7. |
+| D-2 | Should a starved agent ever read as `balanced`? | The count floor of 1 still applies: counts `[1, 0, 0, 0]` on equal weights give a skew of 1.0, and all-unassigned gives 0.0, both `balanced`. An idle agent is flagged only when the floor, divided by its weight, is far enough below the busiest load. Starvation is the first problem in `SPEC.md:7`. | Add `starved_agents` to metrics, or define a separate label. |
+| D-3 | What if `max_skew_ratio` is below 1.5? | The `SPEC.md` label bands overlap: with a threshold of 1.0, a weighted skew of 1.33 is `balanced` although it exceeds the maximum (`_derive_label` in `src/metrics.py`). | Check the threshold first. |
 | D-4 | Should unassigned tasks change the exit code? | Exit 0 with a stderr warning. | Keep 0 by default, add an opt-in `--strict`. |
 | D-5 | Is evidence mandatory? | `SPEC.md:209` says every run appends a record; `PLAN.md:9` and the README make `--log` optional. | Decide which document is right. |
 | D-6 | Reject unknown keys? | Ignored today. `SPEC.md:54` reserves `group` and `tenant_id` on tasks. | Warn first, reject later. |
 | D-7 | Fractional weights? | `SPEC.md:72` says weight is "numeric"; only integers have ever worked. | Keep integers and update the SPEC. |
-| D-8 | Should `max_skew_ratio` constrain allocation? | Used only for labelling; `SPEC.md:91` says "if possible". | Leave as labelling until D-1 is settled. |
+| D-8 | Should `max_skew_ratio` constrain allocation? | Used only for labelling; `SPEC.md` 3.3 says "if possible". | D-1 is settled, so this can now be decided. |
 
 ## 6. Post-Remediation Health
 
@@ -105,3 +105,15 @@ Open decisions. None of these were changed, because the repo does not settle the
 **Independent review:** a separate agent reviewed `4558dce..d52304c`. It found no high-severity defect, one regression (infinite `capacity` rejected) and gaps in the one-line error contract. Both were reproduced as failing tests and fixed in `806efa6`; that last commit was checked by tests and smoke runs, not re-reviewed. Its pre-existing findings are recorded in F-06 and F-14.
 
 **Not verified:** Python versions other than 3.12.8, click versions other than 8.3.1, Windows, and concurrent evidence appends.
+
+## 7. Follow-up: Weighted Skew (D-1)
+
+`weighted_skew_ratio = max(count / weight) / min(max(1, count) / weight)`. The count, not the load, is floored at 1, so equal weights give exactly `skew_ratio`. It is computed with exact fractions so that a value on a label boundary is not moved by float rounding.
+
+Effects:
+- The shipped example changes from `strong_imbalance` to `mild_imbalance` (loads 2, 1.5 and 1 per unit of weight).
+- Equal raw counts on unequal weights, which read as `balanced` before, can now be imbalanced.
+- Output, stderr summary and evidence records gain the new value. Evidence lines without it used the raw ratio for their label.
+- A batch smaller than the sum of the weights can read as imbalanced from rounding alone. Capacity limits are not adjusted for.
+
+Tests: `TestWeightedSkew`, `TestWeightedSkewOutput`. Suite: 145 passed.

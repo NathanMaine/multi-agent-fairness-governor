@@ -95,7 +95,7 @@ python -m src allocate \
   --log evidence.jsonl
 ```
 
-Each run appends a single JSONL line containing the timestamp, policy identifier (`policy_id`, the strategy name), a SHA-256 digest of all policy settings (`policy_hash`), task and agent counts, the number of tasks left unassigned (`unassigned_count`), skew ratio, and fairness label. Read `fairness_label` together with `unassigned_count`: the label describes only the tasks that were assigned.
+Each run appends a single JSONL line containing the timestamp, policy identifier (`policy_id`, the strategy name), a SHA-256 digest of all policy settings (`policy_hash`), task and agent counts, the number of tasks left unassigned (`unassigned_count`), raw and weighted skew ratios, and fairness label. Records without `weighted_skew_ratio` were written by an earlier version that derived the label from the raw ratio. Read `fairness_label` together with `unassigned_count`: the label describes only the tasks that were assigned.
 
 ### Example output
 
@@ -118,7 +118,8 @@ Each run appends a single JSONL line containing the timestamp, policy identifier
     "max_tasks": 3,
     "min_tasks": 1,
     "skew_ratio": 3.0,
-    "fairness_label": "strong_imbalance"
+    "weighted_skew_ratio": 2.0,
+    "fairness_label": "mild_imbalance"
   }
 }
 ```
@@ -146,11 +147,14 @@ The allocator is **deterministic**: given the same inputs, it always produces th
 
 - `task_count_per_agent` -- number of tasks assigned to each agent
 - `max_tasks` / `min_tasks` -- the highest and lowest task counts
-- `skew_ratio` -- `max_tasks / max(1, min_tasks)`
-- `fairness_label`:
-  - `balanced` -- skew_ratio <= 1.5
-  - `mild_imbalance` -- 1.5 < skew_ratio <= max_skew_ratio (from policy)
-  - `strong_imbalance` -- skew_ratio > max_skew_ratio
+- `skew_ratio` -- `max_tasks / max(1, min_tasks)`, on raw counts
+- `weighted_skew_ratio` -- `max(count / weight) / min(max(1, count) / weight)`; equals `skew_ratio` when all weights are equal
+- `fairness_label`, derived from `weighted_skew_ratio`:
+  - `balanced` -- <= 1.5
+  - `mild_imbalance` -- > 1.5 and <= max_skew_ratio (from policy)
+  - `strong_imbalance` -- > max_skew_ratio
+
+Tasks cannot be split, so a batch smaller than the sum of the weights can read as imbalanced from rounding alone. For example, weights 1 and 10 with a single task give a weighted skew of 10. Capacity limits are not adjusted for: an agent held below its share by `capacity` raises the skew.
 
 ## Input Formats
 

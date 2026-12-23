@@ -1,9 +1,11 @@
 """Fairness metrics computation and labeling.
 
-Computes task_count_per_agent, min/max tasks, skew_ratio, and derives a
-fairness label based on the policy's max_skew_ratio threshold.
+Computes task_count_per_agent, min/max tasks, skew_ratio, and
+weighted_skew_ratio. The fairness label compares weighted_skew_ratio with the
+policy's max_skew_ratio threshold.
 """
 
+from fractions import Fraction
 from typing import Dict, List, Optional
 
 from src.models import Agent, AllocationDecision, AllocationMetrics, PolicyConfig
@@ -55,7 +57,10 @@ def compute_metrics(
     min_tasks = min(counts)
     skew_ratio = max_tasks / max(1, min_tasks)
 
-    fairness_label = _derive_label(skew_ratio, policy.max_skew_ratio)
+    weights = {a.agent_id: a.weight for a in agents}
+    weighted_skew = _weighted_skew(task_count_per_agent, weights)
+
+    fairness_label = _derive_label(weighted_skew, policy.max_skew_ratio)
 
     return AllocationMetrics(
         task_count_per_agent=task_count_per_agent,
@@ -64,11 +69,24 @@ def compute_metrics(
         skew_ratio=round(skew_ratio, 4),
         fairness_label=fairness_label,
         unassigned_tasks=unassigned or [],
+        weighted_skew_ratio=round(weighted_skew, 4),
     )
 
 
+def _weighted_skew(counts: Dict[str, int], weights: Dict[str, int]) -> float:
+    """Return the ratio of the highest to the lowest load per unit of weight.
+
+    As in ``skew_ratio``, the minimum counts an idle agent as holding one task,
+    so equal weights give exactly ``skew_ratio``. Fractions keep a boundary
+    value such as 1.5 from drifting over the threshold through float rounding.
+    """
+    highest = max(Fraction(n, weights.get(a, 1)) for a, n in counts.items())
+    lowest = min(Fraction(max(1, n), weights.get(a, 1)) for a, n in counts.items())
+    return float(highest / lowest)
+
+
 def _derive_label(skew_ratio: float, max_skew_ratio: float) -> str:
-    """Derive a human-readable fairness label from the skew ratio.
+    """Derive a human-readable fairness label from a skew ratio.
 
     - ``balanced``:          skew_ratio <= 1.5
     - ``mild_imbalance``:    1.5 < skew_ratio <= max_skew_ratio

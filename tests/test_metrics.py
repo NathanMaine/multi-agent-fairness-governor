@@ -94,3 +94,48 @@ class TestComputeMetrics:
 
         assert metrics.skew_ratio == 2.0
         assert metrics.fairness_label == "mild_imbalance"
+
+
+def _metrics(weights_and_counts, max_skew_ratio=2.0):
+    """Compute metrics for agents given as (weight, assigned_task_count) pairs."""
+    agents = [Agent(agent_id=f"a{i}", weight=w) for i, (w, _) in enumerate(weights_and_counts)]
+    decisions = [
+        AllocationDecision(task_id=f"t{i}-{n}", agent_id=f"a{i}")
+        for i, (_, count) in enumerate(weights_and_counts)
+        for n in range(count)
+    ]
+    return compute_metrics(decisions, agents, PolicyConfig(max_skew_ratio=max_skew_ratio))
+
+
+class TestWeightedSkew:
+    """The label follows load per unit of weight; raw skew_ratio is unchanged."""
+
+    def test_allocation_proportional_to_weight_is_balanced(self):
+        m = _metrics([(1, 2), (3, 6)])
+        assert (m.skew_ratio, m.weighted_skew_ratio) == (3.0, 1.0)
+        assert m.fairness_label == "balanced"
+
+    def test_equal_counts_on_unequal_weights_is_imbalanced(self):
+        m = _metrics([(1, 1), (3, 1)])
+        assert (m.skew_ratio, m.weighted_skew_ratio) == (1.0, 3.0)
+        assert m.fairness_label == "strong_imbalance"
+
+    @pytest.mark.parametrize("weight", [1, 5])
+    @pytest.mark.parametrize("counts", [(4, 3), (3, 1), (2, 0), (1, 0, 0), (0, 0)])
+    def test_equal_weights_reduce_to_raw_skew(self, weight, counts):
+        m = _metrics([(weight, c) for c in counts])
+        assert m.weighted_skew_ratio == m.skew_ratio
+
+    def test_starved_heavy_agent_is_flagged(self):
+        m = _metrics([(1, 1), (10, 0)])
+        assert m.weighted_skew_ratio == 10.0
+        assert m.fairness_label == "strong_imbalance"
+
+    def test_boundary_is_not_pushed_over_by_float_rounding(self):
+        # Naive (9 / 7) / (6 / 7) is 1.5000000000000002.
+        m = _metrics([(7, 9), (7, 6)])
+        assert m.weighted_skew_ratio == 1.5
+        assert m.fairness_label == "balanced"
+
+    def test_no_agents_defaults_to_one(self):
+        assert compute_metrics([], [], PolicyConfig()).weighted_skew_ratio == 1.0

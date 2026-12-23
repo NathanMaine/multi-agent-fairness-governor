@@ -248,3 +248,24 @@ class TestCliErrorEdges:
         ])
         assert result.exit_code == 1
         assert "Error: PyYAML is required" in result.output
+
+
+class TestWeightedSkewOutput:
+    def test_fixture_run_reports_weighted_skew_everywhere(self, tmp_path):
+        log = tmp_path / "evidence.jsonl"
+        proc = run_module(
+            "allocate",
+            "--tasks", "fixtures/tasks.json",
+            "--agents", "fixtures/agents.json",
+            "--policy", "fixtures/policy.json",
+            "--log", str(log),
+        )
+        metrics = json.loads(proc.stdout)["metrics"]
+        # Weights 1:2:1 with counts 2:3:1 give loads of 2, 1.5, and 1 per unit of weight.
+        assert metrics["skew_ratio"] == 3.0
+        assert metrics["weighted_skew_ratio"] == 2.0
+        assert metrics["fairness_label"] == "mild_imbalance"
+        assert "skew=3.0, weighted_skew=2.0" in proc.stderr
+        record = json.loads(log.read_text())
+        assert record["weighted_skew_ratio"] == 2.0
+        assert record["fairness_label"] == "mild_imbalance"

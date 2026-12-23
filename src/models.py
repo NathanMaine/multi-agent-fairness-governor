@@ -111,6 +111,7 @@ class AllocationMetrics:
     skew_ratio: float = 1.0
     fairness_label: str = "balanced"
     unassigned_tasks: list = field(default_factory=list)
+    weighted_skew_ratio: float = 1.0
 
 
 @dataclass
@@ -125,3 +126,4 @@ class EvidenceEntry:
     fairness_label: str
     unassigned_count: int = 0
     policy_hash: str = ""
+    weighted_skew_ratio: float = 1.0
