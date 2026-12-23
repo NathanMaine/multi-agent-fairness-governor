@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 
 import pytest
@@ -11,6 +13,18 @@ from src.cli import cli
 
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "..", "fixtures")
+REPO_ROOT = os.path.join(os.path.dirname(__file__), "..")
+
+
+def run_module(*args):
+    """Run ``python -m src`` in a subprocess so stdout and stderr stay separate."""
+    return subprocess.run(
+        [sys.executable, "-m", "src", *args],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
 
 
 class TestAllocateCommand:
@@ -105,3 +119,18 @@ class TestAllocateCommand:
         assert result.exit_code == 0
         output = json.loads(result.output.split("\n\n")[0])
         assert "allocation" in output
+
+
+class TestStdoutContract:
+    def test_stdout_is_pure_json_when_logging_evidence(self, tmp_path):
+        proc = run_module(
+            "allocate",
+            "--tasks", "fixtures/tasks.json",
+            "--agents", "fixtures/agents.json",
+            "--policy", "fixtures/policy.json",
+            "--log", str(tmp_path / "evidence.jsonl"),
+        )
+        assert proc.returncode == 0
+        output = json.loads(proc.stdout)
+        assert len(output["allocation"]) == 6
+        assert "Evidence appended to" in proc.stderr

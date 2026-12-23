@@ -80,7 +80,7 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
     if log:
         entry = build_evidence_entry(policy_cfg, len(task_list), len(agent_list), metrics)
         append_evidence(entry, log)
-        click.echo(f"Evidence appended to {log}")
+        click.echo(f"Evidence appended to {log}", err=True)
 
     # Print a short human-readable summary to stderr.
     click.echo(
