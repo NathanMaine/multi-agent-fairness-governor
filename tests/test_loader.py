@@ -156,3 +156,34 @@ class TestPolicyTypesFromFile:
         path.write_text(json.dumps(body))
         with pytest.raises(ValueError, match=message):
             load_policy(str(path))
+
+
+class TestIdentifiers:
+    """Ids must be present, non-blank, scalar, and unique."""
+
+    @staticmethod
+    def _write(tmp_path, entries):
+        path = tmp_path / "input.json"
+        path.write_text(json.dumps(entries))
+        return str(path)
+
+    @pytest.mark.parametrize("loader, key", [(load_tasks, "task_id"), (load_agents, "agent_id")])
+    @pytest.mark.parametrize("value", [None, True, "", "   ", [], {"a": 1}])
+    def test_invalid_id_raises(self, tmp_path, loader, key, value):
+        with pytest.raises(ValueError, match=f"invalid '{key}'"):
+            loader(self._write(tmp_path, [{key: value}]))
+
+    @pytest.mark.parametrize("loader, key", [(load_tasks, "task_id"), (load_agents, "agent_id")])
+    @pytest.mark.parametrize("pair", [("x", "x"), (1, "1")])
+    def test_duplicate_id_raises(self, tmp_path, loader, key, pair):
+        with pytest.raises(ValueError, match=f"index 1 repeats {key}"):
+            loader(self._write(tmp_path, [{key: pair[0]}, {key: pair[1]}]))
+
+    def test_numeric_ids_still_accepted(self, tmp_path):
+        tasks = load_tasks(self._write(tmp_path, [{"task_id": 0}, {"task_id": 7}]))
+        assert [t.task_id for t in tasks] == ["0", "7"]
+
+    def test_unquoted_yaml_date_id_still_accepted(self, tmp_path):
+        path = tmp_path / "tasks.yaml"
+        path.write_text("- task_id: 2026-01-01\n")
+        assert load_tasks(str(path))[0].task_id == "2026-01-01"

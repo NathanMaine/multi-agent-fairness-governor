@@ -5,7 +5,7 @@ Loads JSON or YAML files and validates them into typed dataclass instances.
 
 import json
 from pathlib import Path
-from typing import List
+from typing import List, Set
 
 try:
     import yaml
@@ -39,6 +39,23 @@ def _parse(path: str, text: str) -> object:
         raise ValueError(f"Failed to parse JSON from {path}: {exc}") from exc
 
 
+def _read_id(entry: dict, key: str, label: str, index: int, seen: Set[str]) -> str:
+    """Return the entry's identifier as a string, rejecting blank or repeated ids."""
+    if key not in entry:
+        raise ValueError(f"{label} entry at index {index} is missing required field '{key}'")
+    value = entry[key]
+    if value is None or isinstance(value, (bool, list, dict)) or not str(value).strip():
+        raise ValueError(
+            f"{label} entry at index {index} has invalid '{key}': {value!r} "
+            "(expected a non-empty string or a number)"
+        )
+    identifier = str(value)
+    if identifier in seen:
+        raise ValueError(f"{label} entry at index {index} repeats {key} '{identifier}'")
+    seen.add(identifier)
+    return identifier
+
+
 def load_tasks(path: str) -> List[Task]:
     """Load and validate a list of tasks from a JSON or YAML file.
 
@@ -51,14 +68,13 @@ def load_tasks(path: str) -> List[Task]:
         raise ValueError(f"Tasks file must contain a JSON array, got {type(data).__name__}")
 
     tasks: List[Task] = []
+    seen: Set[str] = set()
     for i, entry in enumerate(data):
         if not isinstance(entry, dict):
             raise ValueError(f"Task entry at index {i} must be an object, got {type(entry).__name__}")
-        if "task_id" not in entry:
-            raise ValueError(f"Task entry at index {i} is missing required field 'task_id'")
         tasks.append(
             Task(
-                task_id=str(entry["task_id"]),
+                task_id=_read_id(entry, "task_id", "Task", i, seen),
                 priority=entry.get("priority", "normal"),
             )
         )
@@ -77,14 +93,13 @@ def load_agents(path: str) -> List[Agent]:
         raise ValueError(f"Agents file must contain a JSON array, got {type(data).__name__}")
 
     agents: List[Agent] = []
+    seen: Set[str] = set()
     for i, entry in enumerate(data):
         if not isinstance(entry, dict):
             raise ValueError(f"Agent entry at index {i} must be an object, got {type(entry).__name__}")
-        if "agent_id" not in entry:
-            raise ValueError(f"Agent entry at index {i} is missing required field 'agent_id'")
         agents.append(
             Agent(
-                agent_id=str(entry["agent_id"]),
+                agent_id=_read_id(entry, "agent_id", "Agent", i, seen),
                 weight=entry.get("weight", 1),
                 capacity=entry.get("capacity", None),
             )
