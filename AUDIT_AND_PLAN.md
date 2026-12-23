@@ -94,7 +94,7 @@ Open decisions. None of these were changed, because the repo does not settle the
 | D-10 | Should the label compare with the best achievable split? | **Resolved 2026-12-23:** yes. See section 9. | Done. |
 | D-11 | Should evidence name the allocation algorithm? | `policy_hash` covers policy settings only, so records written before and after section 8 look the same although assignments differ. | Add an `allocator_version` field. |
 | D-12 | Should CLI runs carry a signal that can vary? | Since section 9 the built-in allocator always reads `balanced`, so `max_skew_ratio` has no effect on CLI output or evidence, and `strong_imbalance` has not occurred there in testing. | Either accept the label as a guard for other allocators, or add a separate field for unevenness forced by capacity or batch size. |
-| D-13 | Is rounding up or down good enough to be "best achievable"? | Every rounding scores 1.0, so 100 idle agents of weight 1000 beside 100 agents of weight 1 holding all 100 tasks read `balanced`. The ratio also jumps on one task when a target is tiny: weights 100 and 1 split 101/0 score 101. | Keep it for now. A stricter rule (closest split to the shares) would need a different score than a max/min ratio, or one-task differences would read as `strong_imbalance`. |
+| D-13 | Is rounding up or down good enough to be "best achievable"? | An idle agent owed one task also passes when no target is above one (weights 1, 1, 2 with counts 1, 1, 0; same floor as D-2). Every rounding scores 1.0, so 100 idle agents of weight 1000 beside 100 agents of weight 1 holding all 100 tasks read `balanced`. The ratio also jumps on one task when a target is tiny: weights 100 and 1 split 101/0 score 101. | Keep it for now. A stricter rule (closest split to the shares) would need a different score than a max/min ratio, or one-task differences would read as `strong_imbalance`. |
 
 ## 6. Post-Remediation Health
 
@@ -158,6 +158,16 @@ Tests: `TestExcessSkew`, `test_allocator_output_is_always_a_best_achievable_spli
 
 Review found that the quota method as committed in `393f815` starved a heavy agent while capped agents filled: it left full agents' tasks out of the total, so one uncapped agent of weight 100 beside 1,000 agents of capacity 1 received 1 of 200 tasks (share 18). The earlier random tests did not produce that shape.
 
-Shares are now `min(capacity, level * weight)` over all assigned tasks. A targeted search of 520,454 prefixes with capacity limits found every agent within floor and ceiling of its share and every run at excess 1.0. Uncapped assignments are unchanged. Candidates are kept in two heaps, so 20,000 tasks over 10,000 agents take 0.22 s (review measured 23 s before). A task on an agent with no share at all (capacity 0, or not listed) is now scored as excess instead of 1.0.
+Shares are now `min(capacity, level * weight)` over all assigned tasks. `python3 -m scripts.check_shares` checks every agent against floor and ceiling of its share after each task: 606,942 prefixes over all small inputs and 127,121 over random shapes with capacity limits, with no violation. Uncapped assignments are unchanged. Candidates are kept in two heaps, so 20,000 tasks over 10,000 agents take 0.22 s (review measured 23 s before). A task on an agent with no share at all (capacity 0, or not listed) is scored as excess; for a lone such agent this holds only since section 11.
 
-Tests: `TestSharesWithCapacity`, `TestTaskOnAZeroShareAgent`. Suite: 184 passed. This fix has not been independently reviewed.
+Tests: `TestSharesWithCapacity`, `TestTaskOnAZeroShareAgent`. Suite: 184 passed. Reviewed in section 11.
+
+## 11. Review of the Capacity Share Fix (`d0d3be6`)
+
+A reviewer with no earlier context found no defect in the allocator. Its own exhaustive search (about 254 million prefixes, up to 6 agents, not reproducible from this repo) found no agent outside floor or ceiling of its share.
+
+It found one regression in the metric: giving a zero-share agent a load of count plus one could raise the lowest load and cancel the excess, so a capacity-0 agent with 1 task beside a capacity-1 agent with 2 scored 1.0 (previously 2.0). The lowest load is now never counted above 1. A split that respects capacity and lists every agent always has some agent at or below its share, so its score is unaffected.
+
+Also from the review: the README's meaning of a 1.0 score was corrected (see D-13), the allocator tests now compare with exact shares, and the search is committed as `scripts/check_shares.py`.
+
+Tests: `TestEveryAgentOverItsShare`. Suite: 187 passed.

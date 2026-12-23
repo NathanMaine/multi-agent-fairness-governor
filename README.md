@@ -48,6 +48,7 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
   - `cli.py` -- Click CLI entry point
 - `fixtures/` -- sample input data (tasks, agents, policy configs)
 - `tests/` -- pytest test suite
+- `scripts/check_shares.py` -- searches for allocations that stray from their share (`python3 -m scripts.check_shares`)
 
 ---
 
@@ -151,13 +152,15 @@ The allocator is **deterministic**: given the same inputs, it always produces th
 - `max_tasks` / `min_tasks` -- the highest and lowest task counts
 - `skew_ratio` -- `max_tasks / max(1, min_tasks)`, on raw counts
 - `weighted_skew_ratio` -- `max(count / weight) / max(min(count / weight), 1 / max_weight)`; equals `skew_ratio` when all weights are equal
-- `excess_skew_ratio` -- how far the split is from the best achievable one; 1.0 means every agent holds its share rounded up or down
+- `excess_skew_ratio` -- how far the split is from the best achievable one; 1.0 is best
 - `fairness_label`, derived from `excess_skew_ratio`:
   - `balanced` -- <= 1.5
   - `mild_imbalance` -- > 1.5 and <= max_skew_ratio (from policy)
   - `strong_imbalance` -- > max_skew_ratio
 
-**Best achievable split.** Each agent's fair share is its weighted portion of the assigned tasks, with anything above an agent's `capacity` redistributed to the others. Tasks cannot be divided, so holding that share rounded up or down is on target. `excess_skew_ratio` gives every on-target agent a load of 1, gives any other agent its count divided by the nearest target, and takes highest over lowest (floored like the weighted ratio). When all shares are whole numbers, no capacity binds and at least one task is assigned, it equals `weighted_skew_ratio`.
+**Best achievable split.** Each agent's fair share is its weighted portion of the assigned tasks, with anything above an agent's `capacity` redistributed to the others. Tasks cannot be divided, so holding that share rounded up or down is on target. `excess_skew_ratio` gives every on-target agent a load of 1, gives any other agent its count divided by the nearest target (an agent with no share at all scores its count plus one), and takes highest over lowest. The lowest is never counted above 1 and is floored like the weighted ratio. When all shares are whole numbers, no capacity binds and at least one task is assigned, it equals `weighted_skew_ratio`.
+
+A split with every agent on target scores 1.0. The reverse has one exception, caused by the floor: when no agent's target is above one task, an idle agent that is owed a task still passes. Weights 1, 1 and 2 with counts 1, 1 and 0 score 1.0 although the third agent's share is exactly 1.
 
 Every rounding counts as equally good, which is lenient when many shares are below one task: 100 idle agents of weight 1000 beside 100 agents of weight 1 that take all 100 tasks still score 1.0, with a weighted skew of 1000. The ratio is also not a validator for capacity limits or agent ids.
 

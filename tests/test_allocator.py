@@ -1,5 +1,6 @@
 """Tests for the weighted round-robin allocator."""
 
+import math
 import os
 import random
 
@@ -9,6 +10,7 @@ from src.allocator import allocate
 from src.loader import load_agents, load_policy, load_tasks
 from src.metrics import compute_metrics
 from src.models import Agent, PolicyConfig, Task
+from tests.reference import capped_shares
 
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "..", "fixtures")
@@ -240,6 +242,13 @@ def test_allocator_output_is_always_a_best_achievable_split():
         decisions, unassigned = allocate(tasks, agents, PolicyConfig())
         metrics = compute_metrics(decisions, agents, PolicyConfig(), unassigned)
         assert metrics.excess_skew_ratio == 1.0, (agents, len(tasks))
+        if decisions:  # A score of 1.0 alone does not show that every agent is within rounding.
+            shares = capped_shares(
+                [a.weight for a in agents], [a.capacity for a in agents], len(decisions)
+            )
+            for agent, share in zip(agents, shares):
+                held = metrics.task_count_per_agent[agent.agent_id]
+                assert math.floor(share) <= held <= math.ceil(share), (agents, len(tasks))
 
 
 class TestSharesWithCapacity:
@@ -268,16 +277,6 @@ class TestSharesWithCapacity:
             counts = [0] * len(weights)
             for n, chosen in enumerate(seq, 1):
                 counts[chosen] += 1
-                shares = _capped_shares(weights, capacities, n)
+                shares = capped_shares(weights, capacities, n)
                 for count, share in zip(counts, shares):
-                    assert abs(count - share) < 1, (weights, capacities, n, counts)
-
-
-def _capped_shares(weights, capacities, total):
-    """Independent reference: find the level where min(capacity, level * weight) sums to total."""
-    low, high = 0.0, float(total)
-    for _ in range(60):
-        level = (low + high) / 2
-        held = sum(min(c if c is not None else total, level * w) for w, c in zip(weights, capacities))
-        low, high = (level, high) if held < total else (low, level)
-    return [min(c if c is not None else total, high * w) for w, c in zip(weights, capacities)]
+                    assert math.floor(share) <= count <= math.ceil(share), (weights, capacities, n, counts)

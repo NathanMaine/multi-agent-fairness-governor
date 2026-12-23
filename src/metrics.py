@@ -120,9 +120,12 @@ def _excess_skew(counts: Dict[str, int], agents: List[Agent]) -> float:
 
     Tasks cannot be divided, so an agent holding its fair share rounded up or
     down is on target and has a load of exactly 1. Any other agent's load is its
-    count over the nearest of those two targets. The ratio of highest to lowest
-    load is floored the same way as ``weighted_skew_ratio``. When every share is
-    a whole number and nothing is capped, the two ratios are equal.
+    count over the nearest of those two targets, except that an agent with no
+    share at all has a load of its count plus one. The result is the highest load
+    over the lowest, where the lowest is never counted above 1 and is floored at
+    one task on the largest target. When every share is a whole number, nothing
+    is capped and at least one task is assigned, it equals
+    ``weighted_skew_ratio``.
     """
     shares = _fair_shares(sum(counts.values()), agents)
     loads: List[Fraction] = []
@@ -137,7 +140,8 @@ def _excess_skew(counts: Dict[str, int], agents: List[Agent]) -> float:
             loads.append(Fraction(count, target))
         else:  # No share at all, so every task held is one too many.
             loads.append(Fraction(count + 1))
-    return float(max(loads) / max(min(loads), Fraction(1, largest_target)))
+    lowest = min(Fraction(1), min(loads))  # Excess shared by every agent must not cancel out.
+    return float(max(loads) / max(lowest, Fraction(1, largest_target)))
 
 
 def _derive_label(skew_ratio: float, max_skew_ratio: float) -> str:

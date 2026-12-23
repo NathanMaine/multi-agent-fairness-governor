@@ -236,3 +236,21 @@ class TestTaskOnAZeroShareAgent:
         decisions = [AllocationDecision(task_id="t1", agent_id="ghost")]
         m = compute_metrics(decisions, [Agent(agent_id="a")], PolicyConfig())
         assert m.excess_skew_ratio == 2.0
+
+
+class TestEveryAgentOverItsShare:
+    """The lowest load is never counted above 1, so shared excess cannot cancel out."""
+
+    def test_breaking_capacity_is_not_hidden_by_a_second_overloaded_agent(self):
+        m = _capped([(1, 0, 1), (1, 1, 2)])
+        assert m.excess_skew_ratio == 2.0
+        assert m.fairness_label == "mild_imbalance"
+
+    def test_lone_zero_capacity_agent_holding_tasks(self):
+        m = _capped([(1, 0, 100)])
+        assert m.excess_skew_ratio == 101.0
+        assert m.fairness_label == "strong_imbalance"
+
+    def test_task_for_an_unlisted_agent_when_none_are_listed(self):
+        decisions = [AllocationDecision(task_id="t1", agent_id="ghost")]
+        assert compute_metrics(decisions, [], PolicyConfig()).excess_skew_ratio == 2.0
