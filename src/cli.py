@@ -22,6 +22,11 @@ from src.loader import load_agents, load_policy, load_tasks
 from src.metrics import compute_metrics
 
 
+def _error(message: str) -> click.ClickException:
+    """Build a CLI error that always fits on one line."""
+    return click.ClickException(" ".join(message.split()))
+
+
 @click.group()
 def cli() -> None:
     """Multi-Agent Fairness Governor -- deterministic task allocation with fairness metrics."""
@@ -41,7 +46,7 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
         agent_list = load_agents(agents)
         policy_cfg = load_policy(policy)
     except (ValueError, OSError, ImportError) as exc:
-        raise click.ClickException(str(exc)) from exc
+        raise _error(str(exc)) from exc
 
     # Run allocation.
     decisions, unassigned = run_allocation(task_list, agent_list, policy_cfg)
@@ -77,7 +82,7 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
             with open(out, "w", encoding="utf-8") as f:
                 f.write(result_json + "\n")
         except OSError as exc:
-            raise click.ClickException(f"Could not write allocation output to {out}: {exc}") from exc
+            raise _error(f"Could not write allocation output to {out}: {exc}") from exc
         click.echo(f"Allocation written to {out}")
     else:
         click.echo(result_json)
@@ -88,7 +93,7 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
         try:
             append_evidence(entry, log)
         except OSError as exc:
-            raise click.ClickException(
+            raise _error(
                 f"Allocation output was already produced, but evidence was not recorded in {log}: {exc}"
             ) from exc
         click.echo(f"Evidence appended to {log}", err=True)

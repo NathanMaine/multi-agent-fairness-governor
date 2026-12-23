@@ -156,6 +156,8 @@ The allocator is **deterministic**: given the same inputs, it always produces th
 
 All inputs are JSON files. YAML is also supported if PyYAML is installed.
 
+Task and agent ids must be non-blank and unique. `weight` and `capacity` must be whole numbers (omit `capacity` for no limit), and `respect_priority` must be `true` or `false`. Invalid input stops the run with a one-line error before anything is written.
+
 See the `fixtures/` directory for example files:
 
 - `fixtures/tasks.json` -- sample tasks with priorities

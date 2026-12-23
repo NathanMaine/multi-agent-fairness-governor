@@ -5,7 +5,7 @@ Loads JSON or YAML files and validates them into typed dataclass instances.
 
 import json
 from pathlib import Path
-from typing import List, Set
+from typing import Dict, List, Set
 
 try:
     import yaml
@@ -36,17 +36,18 @@ def _parse(path: str, text: str) -> object:
             )
         try:
             return yaml.safe_load(text)
-        except (yaml.YAMLError, ValueError) as exc:
-            detail = " ".join(str(exc).split())  # PyYAML messages span several lines.
-            raise ValueError(f"Failed to parse YAML from {path}: {detail}") from exc
+        except Exception as exc:  # PyYAML also leaks KeyError, IndexError, and others.
+            raise ValueError(
+                f"Failed to parse YAML from {path}: {type(exc).__name__}: {exc}"
+            ) from exc
     # Default to JSON for .json or any other extension.
     try:
         return json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise ValueError(f"Failed to parse JSON from {path}: {exc}") from exc
 
 
-def _read_id(entry: dict, key: str, label: str, index: int, seen: Set[str]) -> str:
+def _read_id(entry: Dict[str, object], key: str, label: str, index: int, seen: Set[str]) -> str:
     """Return the entry's identifier as a string, rejecting blank or repeated ids."""
     if key not in entry:
         raise ValueError(f"{label} entry at index {index} is missing required field '{key}'")

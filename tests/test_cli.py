@@ -213,3 +213,38 @@ class TestPartialCompletion:
         assert proc.returncode == 0
         assert "Summary: 0 of 6 tasks allocated" in proc.stderr
         assert json.loads(log.read_text())["unassigned_count"] == 6
+
+
+class TestCliErrorEdges:
+    @pytest.mark.parametrize(
+        "content, fragment",
+        [
+            ("- task_id: a\n  priority: |\n    high\n", "Invalid priority"),
+            ("- task_id: !!bool abc\n", "Failed to parse YAML"),
+            ('- task_id: !!int ""\n', "Failed to parse YAML"),
+        ],
+    )
+    def test_awkward_yaml_gives_one_line_error(self, tmp_path, content, fragment):
+        path = tmp_path / "tasks.yaml"
+        path.write_text(content)
+        proc = TestCliErrors._allocate(tasks=path)
+        TestCliErrors._assert_clean_error(proc, fragment)
+
+    def test_deeply_nested_json_gives_one_line_error(self, tmp_path):
+        path = tmp_path / "tasks.json"
+        path.write_text("[" * 100_000 + "]" * 100_000)
+        proc = TestCliErrors._allocate(tasks=path)
+        TestCliErrors._assert_clean_error(proc, "Failed to parse JSON")
+
+    def test_missing_pyyaml_is_reported(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("src.loader.yaml", None)
+        path = tmp_path / "tasks.yaml"
+        path.write_text("- task_id: t1\n")
+        result = CliRunner().invoke(cli, [
+            "allocate",
+            "--tasks", str(path),
+            "--agents", os.path.join(FIXTURES_DIR, "agents.json"),
+            "--policy", os.path.join(FIXTURES_DIR, "policy.json"),
+        ])
+        assert result.exit_code == 1
+        assert "Error: PyYAML is required" in result.output

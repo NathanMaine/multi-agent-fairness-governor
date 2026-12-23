@@ -47,6 +47,8 @@ class Agent:
 
     def __post_init__(self) -> None:
         self.weight = _as_int(self.weight, f"Agent '{self.agent_id}' weight")
+        if self.capacity == math.inf:
+            self.capacity = None  # JSON Infinity / YAML .inf mean unlimited.
         if self.capacity is not None:
             self.capacity = _as_int(self.capacity, f"Agent '{self.agent_id}' capacity")
         if self.weight < 1:

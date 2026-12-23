@@ -125,3 +125,16 @@ class TestFieldTypes:
     def test_non_string_priority_raises_value_error(self, value):
         with pytest.raises(ValueError, match="Invalid priority"):
             Task(task_id="t1", priority=value)
+
+
+class TestUnlimitedCapacity:
+    def test_infinite_capacity_means_unlimited(self):
+        assert Agent(agent_id="a1", capacity=float("inf")).capacity is None
+
+    def test_negative_infinite_capacity_rejected(self):
+        with pytest.raises(ValueError, match="capacity must be an integer"):
+            Agent(agent_id="a1", capacity=float("-inf"))
+
+    def test_oversized_max_skew_ratio_rejected(self):
+        with pytest.raises(ValueError, match="max_skew_ratio must be a number"):
+            PolicyConfig(max_skew_ratio=10**400)
