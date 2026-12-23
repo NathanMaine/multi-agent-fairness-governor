@@ -1,6 +1,7 @@
 # Audit and Remediation Plan
 
-Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audit-remediation` (local).
+Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audit-remediation` (local, not pushed).
+Status: all five selected P1 findings are fixed and verified. See section 6.
 
 ## 1. Platform Intent and Definition of Good and Successful Completion
 
@@ -16,7 +17,7 @@ Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audi
 5. `respect_priority: true` orders high, normal, low with input order preserved inside a level; `false` preserves input order.
 
 ### b. Reliability and failure semantics
-1. Invalid input fails before any output or evidence is written, with a non-zero exit code and a one-line plain-English message. No Python traceback.
+1. Invalid input fails before any output or evidence is written, with a non-zero exit code and a one-line plain-English message. No Python traceback. Bad command-line arguments, including a missing input path, use Click's standard usage error (exit 2).
 2. A failed output or evidence write gives a non-zero exit code and says which artifact failed.
 3. Partial completion (unassigned tasks) is visible in the output, the summary and the evidence record.
 4. Retrying a run changes nothing except appending one more evidence line.
@@ -50,12 +51,12 @@ No P0: with well-formed input the allocator meets every core outcome. Each P1 be
 
 | ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification Method |
 |---|---|---|---|---|---|---|---|
-| F-01 | P1 | SELECTED | Correctness, silent failure | `src/cli.py:83` | With `--log` and no `--out`, `Evidence appended to ...` is printed to stdout after the JSON, so stdout is not parseable. The README evidence example hits this. Existing tests hide it by splitting output on a blank line (`tests/test_cli.py:31`). | Send the message to stderr. | Subprocess test parses all of stdout as JSON. |
-| F-02 | P1 | SELECTED | Contract validation | `src/models.py:38-67`, `src/loader.py:104-106` | `"respect_priority": "false"` is truthy, so priority ordering stays ON. `capacity: 1.5` lets an agent take 2 tasks. `weight: true` is accepted. `max_skew_ratio: NaN` is accepted. String or fractional `weight`, list `priority` and null `max_skew_ratio` crash with `TypeError`. | Enforce types in the dataclasses. | Unit tests per field, valid and invalid. |
-| F-03 | P1 | SELECTED | Data integrity | `src/loader.py:61`, `src/loader.py:87`, `src/allocator.py:60-62` | Duplicate `agent_id` entries merge: a `capacity: 0` entry is silently overridden by a later `capacity: 5`. Duplicate `task_id` is assigned twice. `null` becomes the literal id `"None"`. | Reject null, boolean, container, blank and duplicate ids in the loaders. | Loader tests per case. |
-| F-04 | P1 | SELECTED | Failure semantics | `src/cli.py:38-41`, `src/cli.py:72-83`, `src/loader.py:34` | Bad input or unwritable paths print raw tracebacks. YAML syntax errors carry no file path. A failed `--log` after `--out` does not say that the output was already written. `PLAN.md:5` promises clear errors. | Catch expected errors in the CLI and raise `ClickException`. Wrap YAML and encoding errors with the path. | CLI tests assert exit 1, message text, no traceback. |
-| F-05 | P1 | SELECTED | Governance, silent failure | `src/evidence.py:25`, `src/evidence.py:44-51`, `src/cli.py:87` | With every task unassigned, evidence says `task_count: 2, fairness_label: balanced` and records no drop. `policy_id` is the strategy name, so different policy settings are indistinguishable. The summary says `2 tasks allocated` when 0 were. | Add `unassigned_count` and `policy_hash` to the record (additive). Report assigned of total in the summary. | Unit and CLI tests on record fields and summary text. |
-| F-06 | P2 | DEFERRED | Resource limits | `src/allocator.py:37-39`, `src/allocator.py:72` | The rotation list is materialised as sum of weights, so a weight like `1000000000` exhausts memory. With all agents full, each remaining task scans the whole rotation. | Iterate (agent, remaining weight) pairs instead of expanding, preserving output order. | Golden-order test plus a large-weight test. |
+| F-01 | P1 | COMPLETED `04d4ecb`: `TestStdoutContract` | Correctness, silent failure | `src/cli.py:83` | With `--log` and no `--out`, `Evidence appended to ...` is printed to stdout after the JSON, so stdout is not parseable. The README evidence example hits this. Existing tests hide it by splitting output on a blank line (`tests/test_cli.py:31`). | Send the message to stderr. | Subprocess test parses all of stdout as JSON. |
+| F-02 | P1 | COMPLETED `9c83be6`, `806efa6`: `TestFieldTypes`, `TestUnlimitedCapacity`, `TestPolicyTypesFromFile` | Contract validation | `src/models.py:38-67`, `src/loader.py:104-106` | `"respect_priority": "false"` is truthy, so priority ordering stays ON. `capacity: 1.5` lets an agent take 2 tasks. `weight: true` is accepted. `max_skew_ratio: NaN` is accepted. String or fractional `weight`, list `priority` and null `max_skew_ratio` crash with `TypeError`. | Enforce types in the dataclasses. | Unit tests per field, valid and invalid. |
+| F-03 | P1 | COMPLETED `25c7dd9`: `TestIdentifiers` | Data integrity | `src/loader.py:61`, `src/loader.py:87`, `src/allocator.py:60-62` | Duplicate `agent_id` entries merge: a `capacity: 0` entry is silently overridden by a later `capacity: 5`. Duplicate `task_id` is assigned twice. `null` becomes the literal id `"None"`. | Reject null, boolean, container, blank and duplicate ids in the loaders. | Loader tests per case. |
+| F-04 | P1 | COMPLETED `49eaece`, `806efa6`: `TestCliErrors`, `TestCliErrorEdges` | Failure semantics | `src/cli.py:38-41`, `src/cli.py:72-83`, `src/loader.py:34` | Bad input or unwritable paths print raw tracebacks. YAML syntax errors carry no file path. A failed `--log` after `--out` does not say that the output was already written. `PLAN.md:5` promises clear errors. | Catch expected errors in the CLI and raise `ClickException`. Wrap YAML and encoding errors with the path. | CLI tests assert exit 1, message text, no traceback. |
+| F-05 | P1 | COMPLETED `d52304c`: `TestEvidenceExplainsRun`, `TestPartialCompletion` | Governance, silent failure | `src/evidence.py:25`, `src/evidence.py:44-51`, `src/cli.py:87` | With every task unassigned, evidence says `task_count: 2, fairness_label: balanced` and records no drop. `policy_id` is the strategy name, so different policy settings are indistinguishable. The summary says `2 tasks allocated` when 0 were. | Add `unassigned_count` and `policy_hash` to the record (additive). Report assigned of total in the summary. | Unit and CLI tests on record fields and summary text. |
+| F-06 | P2 | DEFERRED | Resource limits | `src/allocator.py:37-39`, `src/allocator.py:72` | The rotation list is materialised as sum of weights, so a weight like `1000000000` exhausts memory. With all agents full, each remaining task scans the whole rotation. | Iterate (agent, remaining weight) pairs instead of expanding, preserving output order, or cap the weight. Review measured `weight: 1000000000` at about 16 GB peak memory, and `10^19` raises an uncaught `OverflowError`. Since `806efa6`, the float form `1000000000.0` takes the same path instead of failing with `TypeError`. | Golden-order test plus a large-weight test. |
 | F-07 | P2 | DEFERRED | Contract validation | `src/loader.py:61-63`, `src/loader.py:87-89`, `src/loader.py:103-107` | Unknown keys are ignored, so typos such as `respect_priorty` or `wieght` silently apply defaults. | Warn on stderr. Rejecting is a contract change (see D-6). | CLI test for the warning. |
 | F-08 | P2 | DEFERRED | Output safety | `src/cli.py:73-74` | `--out` is not written atomically and may overwrite an input file or collide with `--log`. | Write to a temp file then rename; reject path collisions. | Failure-injection and collision tests. |
 | F-09 | P2 | DEFERRED | Verification blind spot | `TASKS.md:4`, `tests/test_cli.py:97-107`, `tests/test_allocator.py:58` | `TASKS.md` marks expected outputs and YAML fixtures done, but neither exists and no test loads YAML. The capacity CLI test asserts only that a key exists. The determinism test uses `zip` and would pass on empty results. | Add golden fixtures, a YAML fixture and stronger assertions. | The new tests. |
@@ -63,16 +64,19 @@ No P0: with well-formed input the allocator meets every core outcome. Each P1 be
 | F-11 | P3 | DEFERRED | Docs drift | `README.md:19`, `SPEC.md:89` | README lists wait-time metrics and SPEC names a `fair_share` strategy. Neither exists (`fair_share` is rejected with a clear error). | Mark both as future work. | Doc review. |
 | F-12 | P3 | DEFERRED | Robustness | `src/evidence.py:52-53` | No locking for concurrent appends; a log left without a trailing newline corrupts the next record. | Check the trailing byte; document single-writer use. | Truncated-log test. |
 | F-13 | P3 | DEFERRED | Repo hygiene | `.vscode/settings.json:9-12`, `.specify/memory/constitution.md` | Terminal auto-approval is enabled for repo scripts for anyone who opens the repo in VS Code. The speckit constitution is an unfilled template. | Owner decision. | Review. |
+| F-14 | P2 | DEFERRED | Silent failure | `src/cli.py`, `if log:` and `if out:` | `--log ""` (for example an unset shell variable) exits 0 and records no evidence, with no message. Found in review. | Reject an empty path. It changes exit behavior for existing scripts, so confirm first. | CLI test for exit 1. |
 
 ## 4. Selected Remediation Batch
 
 F-01, F-02, F-03, F-04, F-05, in that order. Each is done test-first and committed separately.
 
-**Intended behavior changes** (inputs that ran before and are now rejected): non-boolean `respect_priority`, fractional `capacity`, boolean `weight` or `capacity`, `NaN` `max_skew_ratio`, duplicate or blank or null ids. Each of these produced wrong or ambiguous results before. Numeric strings for `max_skew_ratio`, integral floats such as `capacity: 2.0`, and numeric ids are still accepted.
+**Intended behavior changes** (inputs that ran before and are now rejected): non-boolean `respect_priority` (including `0` and `1`), fractional `capacity`, boolean `weight` or `capacity`, `NaN` `max_skew_ratio`, duplicate or blank or null ids, and YAML ids written as bare `yes`, `no`, `on` or `off` (quote them). Numeric strings for `max_skew_ratio`, integral floats such as `capacity: 2.0`, infinite `capacity`, numeric ids and unquoted YAML dates as ids are still accepted.
+
+**Other visible changes:** the evidence record gains `unassigned_count` and `policy_hash`; the stderr summary now reads `N of M tasks allocated`; `Evidence appended to` moved to stderr.
 
 ## 5. Deferred Backlog and Open Product Questions
 
-Backlog: F-06 to F-13 above.
+Backlog: F-06 to F-14 above.
 
 Open decisions. None of these were changed, because the repo does not settle the intent or documents the current behavior.
 
@@ -86,3 +90,18 @@ Open decisions. None of these were changed, because the repo does not settle the
 | D-6 | Reject unknown keys? | Ignored today. `SPEC.md:54` reserves `group` and `tenant_id` on tasks. | Warn first, reject later. |
 | D-7 | Fractional weights? | `SPEC.md:72` says weight is "numeric"; only integers have ever worked. | Keep integers and update the SPEC. |
 | D-8 | Should `max_skew_ratio` constrain allocation? | Used only for labelling; `SPEC.md:91` says "if possible". | Leave as labelling until D-1 is settled. |
+
+## 6. Post-Remediation Health
+
+| Check | Baseline (`4558dce`) | Final (`806efa6`) |
+|---|---|---|
+| Tests | 59 passed, 0 failed | 129 passed, 0 failed |
+| `ruff check src tests` | 5 F401 | 3 F401 (remaining ones predate this work) |
+| `mypy src` | 1 error (missing PyYAML stubs) | 1 error (same) |
+| `mypy --strict src` | 4 errors | 4 errors (same set) |
+| README example vs live output | match | match |
+| Allocation output, 4 fixture combinations | reference | identical |
+
+**Independent review:** a separate agent reviewed `4558dce..d52304c`. It found no high-severity defect, one regression (infinite `capacity` rejected) and gaps in the one-line error contract. Both were reproduced as failing tests and fixed in `806efa6`; that last commit was checked by tests and smoke runs, not re-reviewed. Its pre-existing findings are recorded in F-06 and F-14.
+
+**Not verified:** Python versions other than 3.12.8, click versions other than 8.3.1, Windows, and concurrent evidence appends.
