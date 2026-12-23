@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Multi-Agent Fairness Governor demo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; background: #0d1117; color: #e6edf3; }
+  body { font: 13.5px/18px "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+         display: flex; flex-direction: column; padding: 16px 20px; gap: 10px; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; }
+  h1 { font: 600 22px/28px system-ui, sans-serif; }
+  .count { color: #8b949e; }
+  nav { display: flex; gap: 8px; align-items: center; color: #8b949e; }
+  nav span.stage { border: 1px solid #30363d; border-radius: 6px; padding: 4px 12px; }
+  nav span.stage.on { border-color: #58a6ff; background: #132238; color: #e6edf3; }
+  main { flex: 1; min-height: 0; display: grid; gap: 12px; }
+  section { border: 1px solid #30363d; border-radius: 8px; background: #161b22; min-height: 0;
+            display: flex; flex-direction: column; }
+  h2 { font: 600 12px/16px system-ui, sans-serif; color: #8b949e; padding: 6px 12px;
+       border-bottom: 1px solid #30363d; text-transform: uppercase; letter-spacing: .06em; }
+  .body { padding: 8px 12px; overflow: hidden; flex: 1; min-height: 0;
+          white-space: pre-wrap; overflow-wrap: anywhere; }
+  .prompt { color: #7ee787; }
+  .err { color: #ff9b8e; }
+  .note { color: #e3b341; }
+  .hidden { visibility: hidden; }
+  footer { font: 15px/20px system-ui, sans-serif; color: #c9d1d9; border-left: 3px solid #58a6ff;
+           padding-left: 10px; min-height: 40px; display: flex; align-items: center; }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><div class="count" id="count"></div></header>
+<nav id="stages"></nav>
+<main id="panels"></main>
+<footer id="caption"></footer>
+<script>
+  const STAGES = [["load", "1 Load and validate"], ["allocate", "2 Allocate"],
+                  ["measure", "3 Measure"], ["record", "4 Record"]];
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+  let scenes = [];
+  let blocks = [];
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function showScene(index, revealed) {
+    const scene = scenes[index];
+    document.getElementById("title").textContent = scene.title;
+    document.getElementById("count").textContent = `Scene ${index + 1} of ${scenes.length}`;
+    document.getElementById("caption").textContent = scene.caption;
+    const nav = document.getElementById("stages");
+    nav.replaceChildren();
+    STAGES.forEach(([key, label], position) => {
+      if (position) nav.append("\u2192");
+      const on = scene.stages.includes(key);
+      nav.append(element("span", label, on ? "stage on" : "stage"));
+    });
+    const main = document.getElementById("panels");
+    main.style.gridTemplateColumns = scene.columns;
+    main.replaceChildren();
+    blocks = [];
+    scene.panels.forEach((panel) => {
+      const section = element("section");
+      const body = element("div", undefined, "body");
+      section.append(element("h2", panel.heading), body);
+      main.append(section);
+      panel.steps.forEach((step) => {
+        const command = element("div", undefined, revealed ? "" : "hidden");
+        const typed = element("span", step.command);
+        command.append(element("span", "demo@platform:/workspace$ ", "prompt"), typed);
+        const output = element("div", step.output, `${step.tone || ""} ${revealed ? "" : "hidden"}`);
+        const errors = element("div", step.stderr || "", `note ${revealed ? "" : "hidden"}`);
+        body.append(command, output, errors);
+        blocks.push({ command, typed, outputs: [output, errors], text: step.command });
+      });
+    });
+  }
+
+  async function playScene(index) {
+    showScene(index, false);
+    await sleep(500);
+    for (const block of blocks) {
+      block.typed.textContent = "";
+      block.command.classList.remove("hidden");
+      for (let end = 3; end < block.text.length + 3; end += 3) {
+        block.typed.textContent = block.text.slice(0, end);
+        await sleep(18);
+      }
+      await sleep(250);
+      block.outputs.forEach((output) => output.classList.remove("hidden"));
+      await sleep(700);
+    }
+    await sleep(2200);
+  }
+
+  function clippedPanels() {
+    return [...document.querySelectorAll(".body")]
+      .filter((body) => body.scrollHeight > body.clientHeight + 1)
+      .map((body) => body.previousSibling.textContent);
+  }
+</script>
+</body>
+</html>

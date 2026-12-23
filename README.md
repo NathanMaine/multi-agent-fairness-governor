@@ -1,15 +1,18 @@
 # Multi-Agent Fairness Governor (Prototype)
 
-This repository contains a small, personal proof-of-concept for a **Multi-Agent Fairness Governor**.
+A small command-line tool that hands a batch of tasks to a set of worker agents and shows how fair the result is. You give it tasks with priorities, agents with weights and optional capacity limits, and a policy. A successful run exits `0` and delivers:
 
-The goal is to experiment with a lightweight component that can:
-
-- Coordinate **multiple worker agents** competing for tasks
-- Apply simple **fairness rules** (e.g., prevent starvation, enforce quotas)
-- Provide basic **metrics and summaries** of how tasks were allocated
-- Append a minimal **evidence record** of allocation runs
+- an allocation map saying which agent got which task, plus any task that did not fit,
+- fairness metrics and a label judged against the best split that was achievable,
+- optionally, one appended evidence record with a digest of the policy used.
 
 This is a personal R&D prototype, not a production scheduling or orchestration system.
+
+![End-to-end demo: seven scenes from configuration through allocation, guardrails and verification](docs/demo/gifs/01-hero-walkthrough.gif)
+
+[Full-resolution video (MP4)](docs/demo/videos/01-hero-walkthrough.mp4) | [Run the demo yourself](#one-command-demo)
+
+Every command in the demo was run on synthetic data, and what it printed is shown in full. For display only: each allocation entry and the per-agent counts are put on one line, evidence timestamps are pinned to a fixed date, colour codes are removed, the temporary folder appears as `/workspace`, `python` stands for the interpreter that ran the capture, and `(exit code 1)` is added after rejected runs. The checks in the last scene run from the repository root.
 
 ## Goals
 
@@ -34,8 +37,18 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] Raw, weight-adjusted and best-achievable skew ratios, with a fairness label
 - [x] Input validation with one-line error messages
 - [x] Evidence log with policy digest and unassigned count
-- [x] 187 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] 255 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] One-command demo on synthetic data with a privacy check
 - [ ] Continuous integration
+
+## What's new
+
+- **Fairer interleaving.** Agents are served by the Balinski-Young quota method, so a heavy agent no longer takes its whole block in one go.
+- **Capacity handled correctly.** What a full agent cannot take is spread over the others by weight.
+- **A label that means something.** `fairness_label` compares the result with the best achievable split instead of raw task counts.
+- **Strict input validation.** Bad ids, types and values stop the run with one line, before anything is written.
+- **Better evidence.** Records carry the unassigned count and a SHA-256 digest of the policy.
+- **A reproducible demo.** `scripts/demo/` records the media on this page and checks it for leaked local details.
 
 ### What changed in December 2026
 
@@ -51,36 +64,94 @@ An audit ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)) led to fixes and three chang
 
 **Fixed:** `"respect_priority": "false"` no longer leaves priority ordering on, a duplicate agent id no longer overrides a capacity limit, bad input no longer prints a traceback, and very large weights no longer exhaust memory.
 
-### Known limitations
+Open decisions and the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md).
 
-- The built-in allocator always reads `balanced`, so `max_skew_ratio` does not change the label on CLI runs (see [Fairness Metrics](#fairness-metrics)).
-- The label can miss an idle agent that is owed one task, when no agent is owed more than one. The built-in allocator does not produce such a split.
-- Unknown keys are ignored, so a misspelled setting silently takes its default.
-- `--out` is not written atomically and will overwrite an existing file, including an input file.
-- `--log ""` (for example from an unset shell variable) records no evidence and gives no message.
-- The evidence log has no locking for concurrent writers, and does not record which allocator version ran.
-- Wait-time metrics (listed under Goals) and the `fair_share` strategy named in `SPEC.md` are not implemented.
+## Architecture and lifecycle
 
-Open decisions and the rest of the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md).
+Everything happens in one short-lived process. There is no server, database or network call.
 
-## How this repo is structured
+```mermaid
+flowchart TD
+    subgraph files["Input files (JSON or YAML)"]
+        T["tasks"]
+        A["agents"]
+        P["policy"]
+    end
+    subgraph process["One process: python -m src allocate"]
+        L["1 Load and validate<br/>loader.py, models.py"]
+        AL["2 Allocate<br/>allocator.py"]
+        M["3 Measure<br/>metrics.py"]
+        R["4 Record<br/>evidence.py"]
+    end
+    T --> L
+    A --> L
+    P --> L
+    L -->|invalid input| E(["exit 1, one-line error, nothing written"])
+    L -->|all three valid| AL
+    AL -->|assigned and unassigned tasks| M
+    M --> O(["allocation and metrics JSON<br/>stdout, or the --out file"])
+    M -->|summary and warnings| S(["stderr"])
+    O -->|only with --log| R
+    R --> J[("evidence log, append only")]
+```
 
-- `SPEC.md` -- detailed specification for this prototype
-- `AUDIT_AND_PLAN.md` -- audit findings, fixes, backlog and open decisions
-- `DISCLAIMER.md` -- IP and usage disclaimer
-- `memory/constitution.md` -- constraints/instructions for IDE agents
-- `src/` -- Python implementation
-  - `models.py` -- dataclasses for Task, Agent, PolicyConfig, AllocationDecision, AllocationMetrics, EvidenceEntry
-  - `loader.py` -- JSON/YAML input loaders with validation
-  - `allocator.py` -- deterministic interleaved weighted round-robin allocator
-  - `metrics.py` -- fairness metrics computation and labeling
-  - `evidence.py` -- append-only JSONL evidence logging
-  - `cli.py` -- Click CLI entry point
-- `fixtures/` -- sample input data (tasks, agents, policy configs)
-- `tests/` -- pytest test suite
-- `scripts/check_shares.py` -- searches for allocations that stray from their share (`python3 -m scripts.check_shares`)
+| Subsystem | Takes in | Does | Hands on |
+|---|---|---|---|
+| `cli.py` | Command-line options | Runs the four stages in order and turns failures into one-line errors | Exit code, stdout, stderr |
+| `loader.py` and `models.py` | The three files | Parses, type-checks and rejects blank or repeated ids | Typed tasks, agents and policy |
+| `allocator.py` | Those objects | Orders tasks by priority, then picks an agent for each | Decisions and unassigned task ids |
+| `metrics.py` | Decisions and agents | Counts tasks, computes three skew ratios and a label | Metrics |
+| `evidence.py` | Policy and metrics | Builds a record with a policy digest and appends it | One JSON line |
 
----
+A run moves through these states: loaded, allocated, measured, reported, then recorded if `--log` is given. It can fail while loading, while writing `--out`, or while appending evidence. In the last case the allocation has already been produced and the error says that no evidence was recorded.
+
+## Visual walkthrough
+
+### 1. One command, three inputs
+
+![Help text of the allocate command beside the policy and agent files](docs/demo/screenshots/01-overview.png)
+
+**In:** `--tasks`, `--agents` and `--policy` files, with optional `--out` and `--log`. **Guarantee:** all three required options must be given and the input paths must exist, or the run exits `2`.
+
+### 2. Priority-aware weighted allocation
+
+![Six tasks allocated across three agents, with metrics](docs/demo/screenshots/02-weighted-allocation.png)
+
+**In:** six tasks with priorities and three agents weighted 1, 2 and 1. **What happens:** tasks are ordered high, normal, low, then assigned by the quota method. **Guarantee:** the same input always gives the same output, and without capacity limits every agent stays within one task of its weighted share. **Out:** the allocation and metrics on stdout, a summary on stderr.
+
+### 3. Capacity limits
+
+![Four tasks assigned and two listed as unassigned because agents are full](docs/demo/screenshots/03-capacity-limits.png)
+
+**In:** the same tasks with capacities of 1, 2 and 1. **Guarantee:** no agent exceeds its capacity. **Out:** four assignments, two ids under `unassigned_tasks`, and a warning. The run still exits `0`, so check that field.
+
+![Clip of the capacity scene](docs/demo/gifs/02-capacity-limits.gif)
+
+### 4. Saved output and evidence
+
+![The saved allocation file and two evidence records with different policy digests](docs/demo/screenshots/04-evidence-log.png)
+
+**In:** `--out allocation.json` and `--log evidence.jsonl`, then a second logged run with capacity limits and a policy that ignores priority. **Out:** a saved allocation and one appended line per run. **Guarantee:** different policy settings produce a different `policy_hash`. The log has no locking for concurrent writers.
+
+### 5. Input guardrails
+
+![Three invalid inputs, each rejected with a one-line error and exit code 1](docs/demo/screenshots/05-input-guardrails.png)
+
+**In:** a duplicate agent id, `"respect_priority": "false"` as a string, and a capacity of 1.5. **Guarantee:** each stops the run with one line and exit `1`, and nothing is written.
+
+![Clip of the guardrails scene](docs/demo/gifs/03-input-guardrails.gif)
+
+### 6. What the fairness label means
+
+![A lopsided but unavoidable split labelled balanced beside an avoidable one labelled strong imbalance](docs/demo/screenshots/06-fairness-label.png)
+
+**Left:** weights 1 and 10 with four tasks give counts of 0 and 4. Both round the exact shares, so the label is `balanced` although the weighted skew is 4. **Right:** a split built by other code and passed to `compute_metrics` is flagged `strong_imbalance`. The built-in allocator does not produce such splits.
+
+### 7. Verification
+
+![Test suite result and share-bound search output](docs/demo/screenshots/07-verification.png)
+
+The test suite and a shorter run of the share-bound search, executed during the capture, beside the allocation saved by the first logged run.
 
 ## Quick Start
 
@@ -162,9 +233,31 @@ Each run appends a single JSONL line containing the timestamp, policy identifier
 
 ```bash
 python -m pytest tests/ -v
+python -m scripts.check_shares
 ```
 
----
+### One-command demo
+
+Regenerates the screenshots, GIFs and video above from synthetic data. It runs the CLI in a temporary directory, opens no port, and blocks network access in the headless browser.
+
+```bash
+pip install -r requirements.txt -r scripts/demo/requirements.txt
+python -m playwright install chromium
+python -m scripts.demo.run_demo_capture
+```
+
+- Run it from a git clone. It rewrites the files under `docs/demo/`.
+- `ffmpeg` is needed for the GIFs and MP4, either on `PATH` or through the `imageio-ffmpeg` package. Without it, only the screenshots are regenerated.
+- The main privacy guard is that all text is scanned before it is rendered. With `tesseract` installed, the check also reads text back from each screenshot and from two frames a second of each GIF and video. That second check is best effort, and the run lists any file it could not read.
+- The check looks for this machine's identifiers and common key, address and path formats. It cannot recognize every kind of secret.
+- The capture has been run on macOS with Python 3.12 only.
+
+To run only the privacy, link and size check:
+
+```bash
+python -m scripts.demo.verify
+```
+
 
 ## Allocation Algorithm
 
@@ -214,4 +307,37 @@ See the `fixtures/` directory for example files:
 
 See `SPEC.md` for detailed requirements.
 
----
+## Known limitations
+
+- The built-in allocator always reads `balanced`, so `max_skew_ratio` does not change the label on CLI runs (see [Fairness Metrics](#fairness-metrics)).
+- The label can miss an idle agent that is owed one task, when no agent is owed more than one. The built-in allocator does not produce such a split.
+- Unknown keys are ignored, so a misspelled setting silently takes its default.
+- `--out` is not written atomically and will overwrite an existing file, including an input file.
+- `--log ""` (for example from an unset shell variable) records no evidence and gives no message.
+- The evidence log has no locking for concurrent writers, and does not record which allocator version ran.
+- Wait-time metrics (listed under Goals) and the `fair_share` strategy named in `SPEC.md` are not implemented.
+
+Open decisions and the rest of the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md).
+
+## How this repo is structured
+
+- `SPEC.md` -- detailed specification for this prototype
+- `AUDIT_AND_PLAN.md` -- audit findings, fixes, backlog and open decisions
+- `DISCLAIMER.md` -- IP and usage disclaimer
+- `memory/constitution.md` -- constraints/instructions for IDE agents
+- `src/` -- Python implementation
+  - `models.py` -- dataclasses for Task, Agent, PolicyConfig, AllocationDecision, AllocationMetrics, EvidenceEntry
+  - `loader.py` -- JSON/YAML input loaders with validation
+  - `allocator.py` -- deterministic interleaved weighted round-robin allocator
+  - `metrics.py` -- fairness metrics computation and labeling
+  - `evidence.py` -- append-only JSONL evidence logging
+  - `cli.py` -- Click CLI entry point
+- `fixtures/` -- sample input data (tasks, agents, policy configs)
+- `tests/` -- pytest test suite
+- `scripts/check_shares.py` -- searches for allocations that stray from their share
+- `scripts/demo/` -- demo capture, leak scanner and media checks
+- `docs/demo/` -- screenshots, GIFs and video used on this page
+
+## License
+
+MIT, see [`LICENSE`](LICENSE). Use is also subject to the notes in [`DISCLAIMER.md`](DISCLAIMER.md).
