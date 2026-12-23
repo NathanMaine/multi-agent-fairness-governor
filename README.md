@@ -16,7 +16,7 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
 - Explore how a small "governor" can:
   - Receive a stream or batch of tasks
   - Route tasks to agents based on **policy** (priority + fairness rules)
-  - Track simple **allocation metrics** (task counts, wait times)
+  - Track simple **allocation metrics** (task counts; wait times are not implemented)
 - Keep the implementation small and understandable, focused on patterns rather than infrastructure.
 
 ## Non-goals
@@ -27,16 +27,46 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
 
 ## Status
 
-- [x] Initial specification (`SPEC.md`)
-- [x] Minimal flow: task set + agent set -> governed allocation
-- [x] Basic metrics and summary output
-- [x] Evidence log of allocation runs
-- [x] Basic CLI
-- [x] Run instructions in README
+Working prototype, last updated December 2026. The first slice in `SPEC.md` section 7 is implemented, with one difference: evidence is written only when `--log` is given.
+
+- [x] CLI: tasks, agents and policy in, allocation and fairness metrics out
+- [x] Interleaved weighted allocation with priority ordering and capacity limits
+- [x] Raw, weight-adjusted and best-achievable skew ratios, with a fairness label
+- [x] Input validation with one-line error messages
+- [x] Evidence log with policy digest and unassigned count
+- [x] 187 tests, plus a share-bound search in `scripts/check_shares.py`
+- [ ] Continuous integration
+
+### What changed in December 2026
+
+An audit ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)) led to fixes and three changes in how fairness works.
+
+**Behavior you may notice if you used an earlier version:**
+
+- The same input can be assigned to different agents when any `weight` is above 1. Earlier versions gave each agent its whole weight block in turn.
+- `fairness_label` is now judged against the best achievable split, so results labelled imbalanced before can read `balanced`.
+- Output has two new metrics, `weighted_skew_ratio` and `excess_skew_ratio`. Evidence records also gain `unassigned_count` and `policy_hash`.
+- Some input that used to run is now rejected: non-boolean `respect_priority` (including `0` and `1`), fractional `capacity`, boolean `weight` or `capacity`, `NaN` as `max_skew_ratio`, blank, null or duplicate ids, and bare YAML `yes`, `no`, `on` or `off` as an id.
+- With `--log`, standard output is now clean JSON; the confirmation message goes to standard error.
+
+**Fixed:** `"respect_priority": "false"` no longer leaves priority ordering on, a duplicate agent id no longer overrides a capacity limit, bad input no longer prints a traceback, and very large weights no longer exhaust memory.
+
+### Known limitations
+
+- The built-in allocator always reads `balanced`, so `max_skew_ratio` does not change the label on CLI runs (see [Fairness Metrics](#fairness-metrics)).
+- The label can miss an idle agent that is owed one task, when no agent is owed more than one. The built-in allocator does not produce such a split.
+- Unknown keys are ignored, so a misspelled setting silently takes its default.
+- `--out` is not written atomically and will overwrite an existing file, including an input file.
+- `--log ""` (for example from an unset shell variable) records no evidence and gives no message.
+- The evidence log has no locking for concurrent writers, and does not record which allocator version ran.
+- Wait-time metrics (listed under Goals) and the `fair_share` strategy named in `SPEC.md` are not implemented.
+
+Open decisions and the rest of the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md).
 
 ## How this repo is structured
 
 - `SPEC.md` -- detailed specification for this prototype
+- `AUDIT_AND_PLAN.md` -- audit findings, fixes, backlog and open decisions
 - `DISCLAIMER.md` -- IP and usage disclaimer
 - `memory/constitution.md` -- constraints/instructions for IDE agents
 - `src/` -- Python implementation
@@ -56,7 +86,7 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
 
 ### Prerequisites
 
-- Python 3.8+
+- Python 3.8+ (tested on 3.8, 3.9, 3.12 and 3.13; click 8.0.0 and newer releases)
 - Dependencies: `click`, `pyyaml`, `pytest`
 
 ### Install
@@ -74,7 +104,9 @@ python -m src allocate \
   --policy fixtures/policy.json
 ```
 
-This outputs an allocation map and fairness metrics to stdout.
+This outputs an allocation map and fairness metrics to stdout, and a one-line summary to stderr.
+
+Exit codes: `0` for a completed run, including one that leaves tasks unassigned (a warning lists them); `1` for invalid input or a failed write; `2` for bad command-line arguments, including an input path that does not exist.
 
 ### Write output to a file
 
@@ -136,7 +168,7 @@ python -m pytest tests/ -v
 
 ## Allocation Algorithm
 
-The allocator uses a **weighted round-robin** strategy:
+The allocator uses an interleaved **weighted round-robin** strategy (`weighted_round_robin`):
 
 1. If `respect_priority` is enabled in the policy, tasks are sorted by priority (high > normal > low). Within the same priority level, original order is preserved (stable sort).
 2. Each task is assigned by the Balinski-Young quota method. Only agents still short of their weighted share of the new total are candidates. A share never exceeds the agent's `capacity`; what a capped agent cannot take is spread over the others by weight. The one with the smallest `(assigned + 1) / weight` wins; ties go to the agent listed first. For example, agents `[A(w=1), B(w=2), C(w=1)]` receive tasks in the order `B, A, B, C`, then repeat.

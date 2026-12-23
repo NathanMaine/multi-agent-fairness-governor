@@ -1,7 +1,7 @@
 # Audit and Remediation Plan
 
-Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audit-remediation` (local, not pushed).
-Status: all five selected P1 findings are fixed and verified. See section 6.
+Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audit-remediation`.
+Status: all five selected P1 findings are fixed and verified (section 6). Follow-up changes are in sections 7 to 11; section 11 has the latest test count.
 
 ## 1. Platform Intent and Definition of Good and Successful Completion
 
@@ -60,7 +60,7 @@ No P0: with well-formed input the allocator meets every core outcome. Each P1 be
 | F-07 | P2 | DEFERRED | Contract validation | `src/loader.py:61-63`, `src/loader.py:87-89`, `src/loader.py:103-107` | Unknown keys are ignored, so typos such as `respect_priorty` or `wieght` silently apply defaults. | Warn on stderr. Rejecting is a contract change (see D-6). | CLI test for the warning. |
 | F-08 | P2 | DEFERRED | Output safety | `src/cli.py:73-74` | `--out` is not written atomically and may overwrite an input file or collide with `--log`. | Write to a temp file then rename; reject path collisions. | Failure-injection and collision tests. |
 | F-09 | P2 | DEFERRED | Verification blind spot | `TASKS.md:4`, `tests/test_cli.py:97-107`, `tests/test_allocator.py:58` | `TASKS.md` marks expected outputs and YAML fixtures done, but neither exists and no test loads YAML. The capacity CLI test asserts only that a key exists. The determinism test uses `zip` and would pass on empty results. | Add golden fixtures, a YAML fixture and stronger assertions. | The new tests. |
-| F-10 | P3 | DEFERRED | Tooling | repo root | No CI, no pinned dependencies, `pytest` listed as a runtime requirement, the README "Python 3.8+" claim is untested, 5 unused imports, no `types-PyYAML`. | Add CI and dev requirements. | CI run. |
+| F-10 | P3 | DEFERRED | Tooling | repo root | No CI, no pinned dependencies, `pytest` listed as a runtime requirement, the README "Python 3.8+" claim is untested (tested since on 3.8, 3.9 and 3.13 from a fresh clone of `eb5a770`), 5 unused imports, no `types-PyYAML`. | Add CI and dev requirements. | CI run. |
 | F-11 | P3 | DEFERRED | Docs drift | `README.md:19`, `SPEC.md:89` | README lists wait-time metrics and SPEC names a `fair_share` strategy. Neither exists (`fair_share` is rejected with a clear error). | Mark both as future work. | Doc review. |
 | F-12 | P3 | DEFERRED | Robustness | `src/evidence.py:52-53` | No locking for concurrent appends; a log left without a trailing newline corrupts the next record. | Check the trailing byte; document single-writer use. | Truncated-log test. |
 | F-13 | P3 | DEFERRED | Repo hygiene | `.vscode/settings.json:9-12`, `.specify/memory/constitution.md` | Terminal auto-approval is enabled for repo scripts for anyone who opens the repo in VS Code. The speckit constitution is an unfilled template. | Owner decision. | Review. |
@@ -82,8 +82,8 @@ Open decisions. None of these were changed, because the repo does not settle the
 
 | ID | Question | Current behavior and evidence | Recommendation |
 |---|---|---|---|
-| D-1 | Should fairness account for weights? | **Resolved 2026-12-23:** yes. `weighted_skew_ratio` was added and `fairness_label` is derived from it. `skew_ratio` is unchanged. | Done. See section 7. |
-| D-2 | Should a starved agent ever read as `balanced`? | The count floor of 1 still applies: counts `[1, 0, 0, 0]` on equal weights give a skew of 1.0, and all-unassigned gives 0.0, both `balanced`. An idle agent is flagged only when the floor, divided by its weight, is far enough below the busiest load. Starvation is the first problem in `SPEC.md:7`. | Add `starved_agents` to metrics, or define a separate label. |
+| D-1 | Should fairness account for weights? | **Resolved 2026-12-23:** yes. `weighted_skew_ratio` was added; `skew_ratio` is unchanged. The label has since moved to `excess_skew_ratio` (D-10). | Done. See section 7. |
+| D-2 | Should a starved agent ever read as `balanced`? | Counts `[1, 0, 0, 0]` on equal weights are within rounding of every share and read `balanced`, as does a run with every task unassigned. The count floor of 1 also hides an idle agent owed one task (D-13). Starvation is the first problem in `SPEC.md:7`. | Add `starved_agents` to metrics, or define a separate label. |
 | D-3 | What if `max_skew_ratio` is below 1.5? | The `SPEC.md` label bands overlap: with a threshold of 1.0, a weighted skew of 1.33 is `balanced` although it exceeds the maximum (`_derive_label` in `src/metrics.py`). | Check the threshold first. |
 | D-4 | Should unassigned tasks change the exit code? | Exit 0 with a stderr warning. | Keep 0 by default, add an opt-in `--strict`. |
 | D-5 | Is evidence mandatory? | `SPEC.md:209` says every run appends a record; `PLAN.md:9` and the README make `--log` optional. | Decide which document is right. |
@@ -109,7 +109,7 @@ Open decisions. None of these were changed, because the repo does not settle the
 
 **Independent review:** a separate agent reviewed `4558dce..d52304c`. It found no high-severity defect, one regression (infinite `capacity` rejected) and gaps in the one-line error contract. Both were reproduced as failing tests and fixed in `806efa6`; that last commit was checked by tests and smoke runs, not re-reviewed. Its pre-existing findings are recorded in F-06 and F-14.
 
-**Not verified:** Python versions other than 3.12.8, click versions other than 8.3.1, Windows, and concurrent evidence appends.
+**Not verified at that time:** Python versions other than 3.12.8, click versions other than 8.3.1, Windows, and concurrent evidence appends. A fresh clone of `eb5a770` later passed all 187 tests on Python 3.8.2, 3.9.23 and 3.13.11, and with click 8.0.0. Windows and concurrent appends are still not verified.
 
 ## 7. Follow-up: Weighted Skew (D-1)
 
