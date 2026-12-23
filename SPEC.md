@@ -88,7 +88,7 @@ For the first slice, a simple JSON or YAML structure describing:
 
 - `strategy`: e.g., `weighted_round_robin` or `fair_share`
 - `respect_priority` (boolean)
-- Optional `max_skew_ratio` (e.g., 2.0 meaning no agent should carry >2x the load per unit of weight of another, if possible).
+- Optional `max_skew_ratio` (e.g., 2.0 meaning a split more than 2x away from the best achievable one is labelled `strong_imbalance`).
 
 Example:
 
@@ -131,13 +131,14 @@ The governor should compute simple metrics such as:
 - `max_tasks`: maximum number of tasks assigned to any agent
 - `min_tasks`: minimum number of tasks assigned to any agent
 - `skew_ratio`: `max_tasks / max(1, min_tasks)` (raw counts, ignores weight)
-- `weighted_skew_ratio`: `max(count / weight) / max(min(count / weight), 1 / max_weight)` (fairness indicator)
+- `weighted_skew_ratio`: `max(count / weight) / max(min(count / weight), 1 / max_weight)` (load per unit of weight)
+- `excess_skew_ratio`: distance from the best achievable split, where each agent's weighted share (within `capacity`) rounded up or down is on target (fairness indicator; 1.0 is best)
 
 Based on these, the tool derives a fairness label, e.g.:
 
-- `balanced` (weighted_skew_ratio <= 1.5)
-- `mild_imbalance` (weighted_skew_ratio > 1.5 and <= `max_skew_ratio`)
-- `strong_imbalance` (weighted_skew_ratio > `max_skew_ratio`)
+- `balanced` (excess_skew_ratio <= 1.5)
+- `mild_imbalance` (excess_skew_ratio > 1.5 and <= `max_skew_ratio`)
+- `strong_imbalance` (excess_skew_ratio > `max_skew_ratio`)
 
 The summary can be returned as JSON and/or a short human-readable paragraph.
 
@@ -153,12 +154,13 @@ Each allocation run appends an entry to an evidence log in JSONL or CSV, e.g.:
 - `unassigned_count`: tasks no agent could accept
 - `skew_ratio`
 - `weighted_skew_ratio`
+- `excess_skew_ratio`
 - `fairness_label`
 
 Example JSONL:
 
 ```json
-{"timestamp":"2025-01-05T12:01:00Z","policy_id":"weighted-rr-v1","task_count":20,"agent_count":3,"skew_ratio":1.33,"weighted_skew_ratio":1.33,"fairness_label":"balanced","unassigned_count":0,"policy_hash":"sha256:..."}
+{"timestamp":"2025-01-05T12:01:00Z","policy_id":"weighted-rr-v1","task_count":20,"agent_count":3,"skew_ratio":1.33,"weighted_skew_ratio":1.33,"excess_skew_ratio":1.0,"fairness_label":"balanced","unassigned_count":0,"policy_hash":"sha256:..."}
 ```
 
 ---
@@ -209,7 +211,7 @@ Policy behavior and constraints should be documented in code comments and/or the
 This prototype is considered “working” when:
 
 - A user can run a command or call an endpoint with a tasks file, an agents file, and a policy configuration file.
-- The tool returns an allocation map, basic metrics (`task_count_per_agent`, `skew_ratio`, `weighted_skew_ratio`), and a fairness label (`balanced`, `mild_imbalance`, or `strong_imbalance`).
+- The tool returns an allocation map, basic metrics (`task_count_per_agent`, `skew_ratio`, `weighted_skew_ratio`, `excess_skew_ratio`), and a fairness label (`balanced`, `mild_imbalance`, or `strong_imbalance`).
 - An evidence log entry is appended for each run with timestamp, policy identifier, task and agent counts, and fairness label.
 - There are basic run instructions in `README.md`.
 

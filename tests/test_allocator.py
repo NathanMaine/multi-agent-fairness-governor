@@ -1,11 +1,13 @@
 """Tests for the weighted round-robin allocator."""
 
 import os
+import random
 
 import pytest
 
 from src.allocator import allocate
 from src.loader import load_agents, load_policy, load_tasks
+from src.metrics import compute_metrics
 from src.models import Agent, PolicyConfig, Task
 
 
@@ -224,3 +226,17 @@ class TestInterleavedWeights:
     def test_very_large_weights_do_not_exhaust_memory(self):
         seq = _sequence([10**19, 10**19], 4)
         assert seq == [0, 1, 0, 1]
+
+
+def test_allocator_output_is_always_a_best_achievable_split():
+    """Holds with and without capacity limits, so the CLI label stays ``balanced``."""
+    rng = random.Random(9)
+    for _ in range(2000):
+        agents = [
+            Agent(agent_id=f"a{i}", weight=rng.randint(1, 30), capacity=rng.choice([None, rng.randint(0, 12)]))
+            for i in range(rng.randint(1, 8))
+        ]
+        tasks = [Task(task_id=f"t{i}") for i in range(rng.randint(0, 80))]
+        decisions, unassigned = allocate(tasks, agents, PolicyConfig())
+        metrics = compute_metrics(decisions, agents, PolicyConfig(), unassigned)
+        assert metrics.excess_skew_ratio == 1.0, (agents, len(tasks))

@@ -85,12 +85,10 @@ class TestComputeMetrics:
 
     def test_mild_imbalance_label(self):
         agents = [Agent(agent_id="a"), Agent(agent_id="b")]
-        # 2 tasks to a, 1 to b => skew = 2.0
+        # 4 tasks to a, 2 to b when 3 and 3 was possible => skew = 2.0
         decisions = [
-            AllocationDecision(task_id="t1", agent_id="a"),
-            AllocationDecision(task_id="t2", agent_id="a"),
-            AllocationDecision(task_id="t3", agent_id="b"),
-        ]
+            AllocationDecision(task_id=f"a{n}", agent_id="a") for n in range(4)
+        ] + [AllocationDecision(task_id=f"b{n}", agent_id="b") for n in range(2)]
         policy = PolicyConfig(max_skew_ratio=3.0)
         metrics = compute_metrics(decisions, agents, policy)
 
@@ -118,7 +116,7 @@ class TestWeightedSkew:
         assert m.fairness_label == "balanced"
 
     def test_equal_counts_on_unequal_weights_is_imbalanced(self):
-        m = _metrics([(1, 1), (3, 1)])
+        m = _metrics([(1, 4), (3, 4)])
         assert (m.skew_ratio, m.weighted_skew_ratio) == (1.0, 3.0)
         assert m.fairness_label == "strong_imbalance"
 
@@ -129,8 +127,8 @@ class TestWeightedSkew:
         assert m.weighted_skew_ratio == m.skew_ratio
 
     def test_starved_heavy_agent_is_flagged(self):
-        m = _metrics([(1, 1), (10, 0)])
-        assert m.weighted_skew_ratio == 10.0
+        m = _metrics([(1, 11), (10, 0)])
+        assert m.weighted_skew_ratio == 110.0
         assert m.fairness_label == "strong_imbalance"
 
     def test_boundary_is_not_pushed_over_by_float_rounding(self):
@@ -158,4 +156,70 @@ class TestWeightedSkewIdleAgents:
 def test_extreme_weight_ratio_stays_a_finite_number():
     m = _metrics([(1, 1), (10**400, 0)])
     assert m.weighted_skew_ratio == sys.float_info.max
-    assert m.fairness_label == "strong_imbalance"
+    assert m.excess_skew_ratio == 1.0
+
+
+def _capped(agent_specs):
+    """Compute metrics for (weight, capacity, assigned_task_count) triples."""
+    agents = [Agent(agent_id=f"a{i}", weight=w, capacity=c) for i, (w, c, _) in enumerate(agent_specs)]
+    decisions = [
+        AllocationDecision(task_id=f"t{i}-{n}", agent_id=f"a{i}")
+        for i, (_, _, count) in enumerate(agent_specs)
+        for n in range(count)
+    ]
+    return compute_metrics(decisions, agents, PolicyConfig())
+
+
+class TestExcessSkew:
+    """The label measures distance from the best achievable split, not from the ideal one."""
+
+    @pytest.mark.parametrize(
+        "split",
+        [
+            [(1, 0), (10, 4)],
+            [(1, 2), (2, 3), (1, 1)],
+            [(1, 1), (1, 0), (1, 0), (1, 0)],
+            [(100, 25)] + [(1, 1)] * 25 + [(1, 0)] * 75,
+        ],
+    )
+    def test_share_rounded_up_or_down_is_balanced(self, split):
+        m = _metrics(split)
+        assert m.excess_skew_ratio == 1.0
+        assert m.fairness_label == "balanced"
+
+    def test_weighted_skew_is_still_reported_unforgiven(self):
+        m = _metrics([(1, 0), (10, 4)])
+        assert m.weighted_skew_ratio == 4.0
+
+    @pytest.mark.parametrize("split", [[(1, 2), (3, 6)], [(1, 8), (1, 2)], [(1, 10), (1, 0)], [(2, 9), (1, 0)]])
+    def test_equals_weighted_skew_when_shares_are_whole_numbers(self, split):
+        m = _metrics(split)
+        assert m.excess_skew_ratio == m.weighted_skew_ratio
+
+    def test_heavy_agent_taking_twice_its_share_is_flagged(self):
+        m = _metrics([(100, 50)] + [(1, 0)] * 100)
+        assert m.excess_skew_ratio == 2.0
+        assert m.fairness_label == "mild_imbalance"
+
+    def test_heavy_agent_left_idle_is_flagged(self):
+        m = _metrics([(100, 0)] + [(1, 1)] * 50 + [(1, 0)] * 50)
+        assert m.excess_skew_ratio == 25.0
+        assert m.fairness_label == "strong_imbalance"
+
+    def test_imbalance_forced_by_capacity_is_balanced(self):
+        m = _capped([(1, 0, 0), (1, 1, 1), (1, None, 9)])
+        assert m.excess_skew_ratio == 1.0
+        assert m.weighted_skew_ratio == 9.0
+
+    def test_unfair_split_is_flagged_even_when_another_agent_is_capped(self):
+        m = _capped([(1, 0, 0), (1, None, 7), (1, None, 3)])
+        assert m.excess_skew_ratio == 2.3333
+        assert m.fairness_label == "strong_imbalance"
+
+    def test_assignment_beyond_capacity_is_flagged_without_crashing(self):
+        m = _capped([(1, 0, 3), (1, None, 0)])
+        assert m.fairness_label == "strong_imbalance"
+
+    def test_nothing_assigned_is_balanced(self):
+        m = _metrics([(1, 0), (3, 0)])
+        assert m.excess_skew_ratio == 1.0

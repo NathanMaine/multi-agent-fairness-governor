@@ -91,8 +91,9 @@ Open decisions. None of these were changed, because the repo does not settle the
 | D-7 | Fractional weights? | `SPEC.md:72` says weight is "numeric"; only integers have ever worked. | Keep integers and update the SPEC. |
 | D-8 | Should `max_skew_ratio` constrain allocation? | Used only for labelling; `SPEC.md` 3.3 says "if possible". | D-1 is settled, so this can now be decided. |
 | D-9 | Should the allocator interleave weights? | **Resolved 2026-12-23:** yes. See section 8. | Done. |
-| D-10 | Should the label compare with the best achievable split? | Tasks cannot be split: weights 1 and 10 with 4 tasks give the closest possible 0/4, which reads `strong_imbalance` (4.0). | Label the excess over the best achievable split, or suppress the label for batches smaller than the sum of the weights. |
+| D-10 | Should the label compare with the best achievable split? | **Resolved 2026-12-23:** yes. See section 9. | Done. |
 | D-11 | Should evidence name the allocation algorithm? | `policy_hash` covers policy settings only, so records written before and after section 8 look the same although assignments differ. | Add an `allocator_version` field. |
+| D-12 | Should CLI runs carry a signal that can vary? | Since section 9 the built-in allocator always reads `balanced`, so `max_skew_ratio` has no effect on CLI output or evidence, and `strong_imbalance` cannot occur there. | Either accept the label as a guard for other allocators, or add a separate field for unevenness forced by capacity or batch size. |
 
 ## 6. Post-Remediation Health
 
@@ -136,3 +137,18 @@ Measured against the allocator at `4558dce` on random inputs:
 Assignments can change for the same input when a weight is above 1, as they do for the shipped example (counts are unchanged there). The under-one-task bound applies while no agent is full. 100,000 tasks over 100 agents run in 1.2 s. The large-weight memory problem (F-06) is gone, and `weighted_skew_ratio` is clamped to a finite number for extreme weight ratios.
 
 Tests: `TestInterleavedWeights`. Suite: 163 passed. Review covered `20aedeb`, not the quota method that replaced it.
+
+## 9. Follow-up: Label Against the Best Achievable Split (D-10)
+
+`fairness_label` now comes from `excess_skew_ratio`. Fair shares are weighted portions of the assigned tasks within capacity. An agent holding its share rounded up or down has a load of 1; any other has its count over the nearest of those targets. The ratio is highest over lowest load, floored at one task on the largest target.
+
+A plain "actual skew divided by the minimum possible skew" was rejected: with fewer tasks than the weights add up to, that minimum is reached by giving the heaviest agent everything.
+
+Effects:
+- The built-in allocator reads `balanced` in every case. Proven without capacity limits by its one-task bound; with limits, observed in 30,000 random runs and held by a 2,000-case test.
+- `max_skew_ratio` no longer affects CLI results (D-12).
+- D-2 is unchanged in outcome: counts `[1, 0, 0, 0]` are a best achievable split and read `balanced`.
+- Unevenness forced by capacity now reads `balanced`; `weighted_skew_ratio` still shows it.
+- Five earlier tests asserted the previous label rule and were updated, each keeping a case that is still unfair.
+
+Tests: `TestExcessSkew`, `test_allocator_output_is_always_a_best_achievable_split`. Suite: 179 passed.

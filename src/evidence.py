@@ -2,7 +2,7 @@
 
 Each run appends a single JSONL line to the evidence log file containing
 the timestamp, policy identifier and hash, counts (including unassigned
-tasks), raw and weighted skew ratios, and fairness label.
+tasks), raw, weighted, and excess skew ratios, and fairness label.
 """
 
 import hashlib
@@ -42,6 +42,7 @@ def build_evidence_entry(
         unassigned_count=len(metrics.unassigned_tasks),
         policy_hash=_hash_policy(policy),
         weighted_skew_ratio=metrics.weighted_skew_ratio,
+        excess_skew_ratio=metrics.excess_skew_ratio,
     )
 
 
@@ -60,6 +61,7 @@ def append_evidence(entry: EvidenceEntry, log_path: str) -> None:
         "agent_count": entry.agent_count,
         "skew_ratio": entry.skew_ratio,
         "weighted_skew_ratio": entry.weighted_skew_ratio,
+        "excess_skew_ratio": entry.excess_skew_ratio,
         "fairness_label": entry.fairness_label,
         "unassigned_count": entry.unassigned_count,
         "policy_hash": entry.policy_hash,

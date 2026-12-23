@@ -95,7 +95,7 @@ python -m src allocate \
   --log evidence.jsonl
 ```
 
-Each run appends a single JSONL line containing the timestamp, policy identifier (`policy_id`, the strategy name), a SHA-256 digest of all policy settings (`policy_hash`), task and agent counts, the number of tasks left unassigned (`unassigned_count`), raw and weighted skew ratios, and fairness label. Records without `weighted_skew_ratio` were written by an earlier version that derived the label from the raw ratio. Read `fairness_label` together with `unassigned_count`: the label describes only the tasks that were assigned.
+Each run appends a single JSONL line containing the timestamp, policy identifier (`policy_id`, the strategy name), a SHA-256 digest of all policy settings (`policy_hash`), task and agent counts, the number of tasks left unassigned (`unassigned_count`), raw, weighted, and excess skew ratios, and fairness label. The label comes from `excess_skew_ratio`; in older records without that field it came from `weighted_skew_ratio`, or from `skew_ratio` if that is absent too. Read `fairness_label` together with `unassigned_count`: the label describes only the tasks that were assigned.
 
 ### Example output
 
@@ -119,7 +119,8 @@ Each run appends a single JSONL line containing the timestamp, policy identifier
     "min_tasks": 1,
     "skew_ratio": 3.0,
     "weighted_skew_ratio": 2.0,
-    "fairness_label": "mild_imbalance"
+    "excess_skew_ratio": 1.0,
+    "fairness_label": "balanced"
   }
 }
 ```
@@ -150,12 +151,15 @@ The allocator is **deterministic**: given the same inputs, it always produces th
 - `max_tasks` / `min_tasks` -- the highest and lowest task counts
 - `skew_ratio` -- `max_tasks / max(1, min_tasks)`, on raw counts
 - `weighted_skew_ratio` -- `max(count / weight) / max(min(count / weight), 1 / max_weight)`; equals `skew_ratio` when all weights are equal
-- `fairness_label`, derived from `weighted_skew_ratio`:
+- `excess_skew_ratio` -- how far the split is from the best achievable one; 1.0 means no further
+- `fairness_label`, derived from `excess_skew_ratio`:
   - `balanced` -- <= 1.5
   - `mild_imbalance` -- > 1.5 and <= max_skew_ratio (from policy)
   - `strong_imbalance` -- > max_skew_ratio
 
-Tasks cannot be split, so a small batch can read as imbalanced even when no closer split exists. For example, weights 1 and 10 with 4 tasks give all 4 to the heavier agent and a weighted skew of 4. Capacity limits are not adjusted for: an agent held below its share by `capacity` raises the skew.
+**Best achievable split.** Each agent's fair share is its weighted portion of the assigned tasks, with anything above an agent's `capacity` redistributed to the others. Tasks cannot be divided, so holding that share rounded up or down is on target. `excess_skew_ratio` gives every on-target agent a load of 1, gives any other agent its count divided by the nearest target, and takes highest over lowest (floored like the weighted ratio). When all shares are whole numbers and no capacity binds, it equals `weighted_skew_ratio`.
+
+**What this means for this CLI.** The built-in allocator already produces a best achievable split, so its runs report `balanced` and `max_skew_ratio` does not change their label. The label flags unfair allocations from other sources passed to `compute_metrics`. To see how uneven a batch is regardless of what was achievable, read `skew_ratio` and `weighted_skew_ratio`: weights 1 and 10 with 4 tasks give a weighted skew of 4 and the label `balanced`.
 
 ## Input Formats
 

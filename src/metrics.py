@@ -1,10 +1,11 @@
 """Fairness metrics computation and labeling.
 
-Computes task_count_per_agent, min/max tasks, skew_ratio, and
-weighted_skew_ratio. The fairness label compares weighted_skew_ratio with the
-policy's max_skew_ratio threshold.
+Computes task_count_per_agent, min/max tasks, skew_ratio, weighted_skew_ratio,
+and excess_skew_ratio. The fairness label compares excess_skew_ratio, the
+distance from the best achievable split, with the policy's max_skew_ratio.
 """
 
+import math
 import sys
 from fractions import Fraction
 from typing import Dict, List, Optional
@@ -61,7 +62,9 @@ def compute_metrics(
     weights = {a.agent_id: a.weight for a in agents}
     weighted_skew = _weighted_skew(task_count_per_agent, weights)
 
-    fairness_label = _derive_label(weighted_skew, policy.max_skew_ratio)
+    excess_skew = _excess_skew(task_count_per_agent, agents)
+
+    fairness_label = _derive_label(excess_skew, policy.max_skew_ratio)
 
     return AllocationMetrics(
         task_count_per_agent=task_count_per_agent,
@@ -71,6 +74,7 @@ def compute_metrics(
         fairness_label=fairness_label,
         unassigned_tasks=unassigned or [],
         weighted_skew_ratio=round(weighted_skew, 4),
+        excess_skew_ratio=round(excess_skew, 4),
     )
 
 
@@ -87,6 +91,48 @@ def _weighted_skew(counts: Dict[str, int], weights: Dict[str, int]) -> float:
     lowest = max(floor, min(Fraction(n, weights.get(a, 1)) for a, n in counts.items()))
     # Clamp so that absurd weight ratios still serialise as a JSON number.
     return float(min(highest / lowest, Fraction(sys.float_info.max)))
+
+
+def _fair_shares(total: int, agents: List[Agent]) -> Dict[str, Fraction]:
+    """Split *total* tasks by weight, never giving an agent more than its capacity."""
+    shares: Dict[str, Fraction] = {}
+    remaining = total
+    open_agents = list(agents)
+    while open_agents:
+        weight_sum = sum(a.weight for a in open_agents)
+        full = {
+            a.agent_id: a.capacity for a in open_agents
+            if a.capacity is not None and a.capacity * weight_sum <= remaining * a.weight
+        }
+        if not full:
+            for a in open_agents:
+                shares[a.agent_id] = Fraction(remaining * a.weight, weight_sum)
+            break
+        for agent_id, capacity in full.items():
+            shares[agent_id] = Fraction(capacity)
+            remaining -= capacity
+        open_agents = [a for a in open_agents if a.agent_id not in shares]
+    return shares
+
+
+def _excess_skew(counts: Dict[str, int], agents: List[Agent]) -> float:
+    """Return how far the split is from the best achievable one (1.0 = no further).
+
+    Tasks cannot be divided, so an agent holding its fair share rounded up or
+    down is on target and has a load of exactly 1. Any other agent's load is its
+    count over the nearest of those two targets. The ratio of highest to lowest
+    load is floored the same way as ``weighted_skew_ratio``. When every share is
+    a whole number and nothing is capped, the two ratios are equal.
+    """
+    shares = _fair_shares(sum(counts.values()), agents)
+    loads: List[Fraction] = []
+    largest_target = 1
+    for agent_id, count in counts.items():
+        share = shares.get(agent_id, Fraction(0))
+        target = min(max(count, math.floor(share)), math.ceil(share))
+        largest_target = max(largest_target, target)
+        loads.append(Fraction(1) if count == target else Fraction(count, max(1, target)))
+    return float(max(loads) / max(min(loads), Fraction(1, largest_target)))
 
 
 def _derive_label(skew_ratio: float, max_skew_ratio: float) -> str:

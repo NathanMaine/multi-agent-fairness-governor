@@ -261,14 +261,17 @@ class TestWeightedSkewOutput:
             "--log", str(log),
         )
         metrics = json.loads(proc.stdout)["metrics"]
-        # Weights 1:2:1 with counts 2:3:1 give loads of 2, 1.5, and 1 per unit of weight.
+        # Weights 1:2:1 with counts 2:3:1 give loads of 2, 1.5, and 1 per unit of weight,
+        # but every count is its share (1.5, 3, 1.5) rounded up or down.
         assert metrics["skew_ratio"] == 3.0
         assert metrics["weighted_skew_ratio"] == 2.0
-        assert metrics["fairness_label"] == "mild_imbalance"
-        assert "skew=3.0, weighted_skew=2.0" in proc.stderr
+        assert metrics["excess_skew_ratio"] == 1.0
+        assert metrics["fairness_label"] == "balanced"
+        assert "skew=3.0, weighted_skew=2.0, excess_skew=1.0" in proc.stderr
         record = json.loads(log.read_text())
         assert record["weighted_skew_ratio"] == 2.0
-        assert record["fairness_label"] == "mild_imbalance"
+        assert record["excess_skew_ratio"] == 1.0
+        assert record["fairness_label"] == "balanced"
 
 
 def test_error_message_keeps_repeated_spaces_in_paths(tmp_path):
