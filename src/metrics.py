@@ -131,7 +131,12 @@ def _excess_skew(counts: Dict[str, int], agents: List[Agent]) -> float:
         share = shares.get(agent_id, Fraction(0))
         target = min(max(count, math.floor(share)), math.ceil(share))
         largest_target = max(largest_target, target)
-        loads.append(Fraction(1) if count == target else Fraction(count, max(1, target)))
+        if count == target:
+            loads.append(Fraction(1))
+        elif target:
+            loads.append(Fraction(count, target))
+        else:  # No share at all, so every task held is one too many.
+            loads.append(Fraction(count + 1))
     return float(max(loads) / max(min(loads), Fraction(1, largest_target)))
 
 

@@ -138,10 +138,10 @@ python -m pytest tests/ -v
 The allocator uses a **weighted round-robin** strategy:
 
 1. If `respect_priority` is enabled in the policy, tasks are sorted by priority (high > normal > low). Within the same priority level, original order is preserved (stable sort).
-2. Each task is assigned by the Balinski-Young quota method. Among agents below capacity, only those still short of their weighted share of the new total are candidates. The one with the smallest `(assigned + 1) / weight` wins; ties go to the agent listed first. For example, agents `[A(w=1), B(w=2), C(w=1)]` receive tasks in the order `B, A, B, C`, then repeat.
+2. Each task is assigned by the Balinski-Young quota method. Only agents still short of their weighted share of the new total are candidates. A share never exceeds the agent's `capacity`; what a capped agent cannot take is spread over the others by weight. The one with the smallest `(assigned + 1) / weight` wins; ties go to the agent listed first. For example, agents `[A(w=1), B(w=2), C(w=1)]` receive tasks in the order `B, A, B, C`, then repeat.
 3. If no agent can accept a task (all at capacity), the task is marked as unassigned.
 
-While no agent is at capacity, every agent stays within one task of its weighted share for any batch size, and a batch that is a whole multiple of the sum of the weights is split exactly. Once an agent is full, the remaining work is shared among the others by weight. With equal weights the order is plain round-robin. Earlier versions filled each agent's whole weight block in turn, so the same input can now be assigned differently when a weight is above 1.
+Every agent stays within one task of its share for any batch size. Without capacity limits this follows from the method, and a batch that is a whole multiple of the sum of the weights is split exactly. With limits it has been checked by randomized testing, not proved. With equal weights the order is plain round-robin. Earlier versions filled each agent's whole weight block in turn, so the same input can now be assigned differently when a weight is above 1.
 
 The allocator is **deterministic**: given the same inputs, it always produces the same output.
 
@@ -151,15 +151,17 @@ The allocator is **deterministic**: given the same inputs, it always produces th
 - `max_tasks` / `min_tasks` -- the highest and lowest task counts
 - `skew_ratio` -- `max_tasks / max(1, min_tasks)`, on raw counts
 - `weighted_skew_ratio` -- `max(count / weight) / max(min(count / weight), 1 / max_weight)`; equals `skew_ratio` when all weights are equal
-- `excess_skew_ratio` -- how far the split is from the best achievable one; 1.0 means no further
+- `excess_skew_ratio` -- how far the split is from the best achievable one; 1.0 means every agent holds its share rounded up or down
 - `fairness_label`, derived from `excess_skew_ratio`:
   - `balanced` -- <= 1.5
   - `mild_imbalance` -- > 1.5 and <= max_skew_ratio (from policy)
   - `strong_imbalance` -- > max_skew_ratio
 
-**Best achievable split.** Each agent's fair share is its weighted portion of the assigned tasks, with anything above an agent's `capacity` redistributed to the others. Tasks cannot be divided, so holding that share rounded up or down is on target. `excess_skew_ratio` gives every on-target agent a load of 1, gives any other agent its count divided by the nearest target, and takes highest over lowest (floored like the weighted ratio). When all shares are whole numbers and no capacity binds, it equals `weighted_skew_ratio`.
+**Best achievable split.** Each agent's fair share is its weighted portion of the assigned tasks, with anything above an agent's `capacity` redistributed to the others. Tasks cannot be divided, so holding that share rounded up or down is on target. `excess_skew_ratio` gives every on-target agent a load of 1, gives any other agent its count divided by the nearest target, and takes highest over lowest (floored like the weighted ratio). When all shares are whole numbers, no capacity binds and at least one task is assigned, it equals `weighted_skew_ratio`.
 
-**What this means for this CLI.** The built-in allocator already produces a best achievable split, so its runs report `balanced` and `max_skew_ratio` does not change their label. The label flags unfair allocations from other sources passed to `compute_metrics`. To see how uneven a batch is regardless of what was achievable, read `skew_ratio` and `weighted_skew_ratio`: weights 1 and 10 with 4 tasks give a weighted skew of 4 and the label `balanced`.
+Every rounding counts as equally good, which is lenient when many shares are below one task: 100 idle agents of weight 1000 beside 100 agents of weight 1 that take all 100 tasks still score 1.0, with a weighted skew of 1000. The ratio is also not a validator for capacity limits or agent ids.
+
+**What this means for this CLI.** The built-in allocator keeps every agent within rounding of its share, so its runs report `balanced` and `max_skew_ratio` does not change their label. The label flags unfair allocations from other sources passed to `compute_metrics`. To see how uneven a batch is regardless of what was achievable, read `skew_ratio` and `weighted_skew_ratio`: weights 1 and 10 with 4 tasks give a weighted skew of 4 and the label `balanced`.
 
 ## Input Formats
 

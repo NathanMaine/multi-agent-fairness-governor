@@ -240,3 +240,44 @@ def test_allocator_output_is_always_a_best_achievable_split():
         decisions, unassigned = allocate(tasks, agents, PolicyConfig())
         metrics = compute_metrics(decisions, agents, PolicyConfig(), unassigned)
         assert metrics.excess_skew_ratio == 1.0, (agents, len(tasks))
+
+
+class TestSharesWithCapacity:
+    """Full agents keep the tasks they hold when the others' shares are worked out."""
+
+    @pytest.mark.parametrize(
+        "heavy_weight, light_agents, tasks, allowed",
+        [(10, 14, 12, {5}), (100, 1000, 200, {18, 19})],
+    )
+    def test_heavy_agent_is_not_starved_while_capped_agents_fill(
+        self, heavy_weight, light_agents, tasks, allowed
+    ):
+        weights = [heavy_weight] + [1] * light_agents
+        seq = _sequence(weights, tasks, capacities=[None] + [1] * light_agents)
+        assert seq.count(0) in allowed
+
+    def test_every_prefix_is_within_one_task_of_the_capped_share(self):
+        rng = random.Random(1)
+        for _ in range(300):
+            light = rng.randint(1, 25)
+            weights = [rng.randint(5, 60)] + [rng.randint(1, 3) for _ in range(light)]
+            capacities = [rng.choice([None, rng.randint(5, 40)])] + [
+                rng.choice([1, 1, 2, 3, None]) for _ in range(light)
+            ]
+            seq = _sequence(weights, 50, capacities=capacities)
+            counts = [0] * len(weights)
+            for n, chosen in enumerate(seq, 1):
+                counts[chosen] += 1
+                shares = _capped_shares(weights, capacities, n)
+                for count, share in zip(counts, shares):
+                    assert abs(count - share) < 1, (weights, capacities, n, counts)
+
+
+def _capped_shares(weights, capacities, total):
+    """Independent reference: find the level where min(capacity, level * weight) sums to total."""
+    low, high = 0.0, float(total)
+    for _ in range(60):
+        level = (low + high) / 2
+        held = sum(min(c if c is not None else total, level * w) for w, c in zip(weights, capacities))
+        low, high = (level, high) if held < total else (low, level)
+    return [min(c if c is not None else total, high * w) for w, c in zip(weights, capacities)]

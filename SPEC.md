@@ -198,7 +198,7 @@ The first slice uses an interleaved weighted round-robin (Balinski-Young quota m
 
 - Iterate tasks in priority order (if `respect_priority` is true).
 - Among agents below capacity that are still short of their weighted share, give the task to the one with the smallest `(assigned + 1) / weight` (ties: listed order).
-- While no agent is full, every agent stays within one task of its share for any batch size.
+- A share never exceeds the agent's capacity, and every agent stays within one task of its share for any batch size.
 - Track `task_count_per_agent` as tasks are assigned.
 - If no agent can accept a task (capacity reached), mark it as unassigned.
 

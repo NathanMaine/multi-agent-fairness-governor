@@ -93,7 +93,8 @@ Open decisions. None of these were changed, because the repo does not settle the
 | D-9 | Should the allocator interleave weights? | **Resolved 2026-12-23:** yes. See section 8. | Done. |
 | D-10 | Should the label compare with the best achievable split? | **Resolved 2026-12-23:** yes. See section 9. | Done. |
 | D-11 | Should evidence name the allocation algorithm? | `policy_hash` covers policy settings only, so records written before and after section 8 look the same although assignments differ. | Add an `allocator_version` field. |
-| D-12 | Should CLI runs carry a signal that can vary? | Since section 9 the built-in allocator always reads `balanced`, so `max_skew_ratio` has no effect on CLI output or evidence, and `strong_imbalance` cannot occur there. | Either accept the label as a guard for other allocators, or add a separate field for unevenness forced by capacity or batch size. |
+| D-12 | Should CLI runs carry a signal that can vary? | Since section 9 the built-in allocator always reads `balanced`, so `max_skew_ratio` has no effect on CLI output or evidence, and `strong_imbalance` has not occurred there in testing. | Either accept the label as a guard for other allocators, or add a separate field for unevenness forced by capacity or batch size. |
+| D-13 | Is rounding up or down good enough to be "best achievable"? | Every rounding scores 1.0, so 100 idle agents of weight 1000 beside 100 agents of weight 1 holding all 100 tasks read `balanced`. The ratio also jumps on one task when a target is tiny: weights 100 and 1 split 101/0 score 101. | Keep it for now. A stricter rule (closest split to the shares) would need a different score than a max/min ratio, or one-task differences would read as `strong_imbalance`. |
 
 ## 6. Post-Remediation Health
 
@@ -134,7 +135,7 @@ Measured against the allocator at `4558dce` on random inputs:
 | Allocation with all weights 1 (20,000 cases) | reference | identical |
 | Allocation with equal weights above 1 (5,000 cases) | reference | 120 identical; blocks now alternate |
 
-Assignments can change for the same input when a weight is above 1, as they do for the shipped example (counts are unchanged there). The under-one-task bound applies while no agent is full. 100,000 tasks over 100 agents run in 1.2 s. The large-weight memory problem (F-06) is gone, and `weighted_skew_ratio` is clamped to a finite number for extreme weight ratios.
+Assignments can change for the same input when a weight is above 1, as they do for the shipped example (counts are unchanged there). The under-one-task bound held only while no agent was full until section 10. 100,000 tasks over 100 agents run in 1.2 s. The large-weight memory problem (F-06) is gone, and `weighted_skew_ratio` is clamped to a finite number for extreme weight ratios.
 
 Tests: `TestInterleavedWeights`. Suite: 163 passed. Review covered `20aedeb`, not the quota method that replaced it.
 
@@ -145,10 +146,18 @@ Tests: `TestInterleavedWeights`. Suite: 163 passed. Review covered `20aedeb`, no
 A plain "actual skew divided by the minimum possible skew" was rejected: with fewer tasks than the weights add up to, that minimum is reached by giving the heaviest agent everything.
 
 Effects:
-- The built-in allocator reads `balanced` in every case. Proven without capacity limits by its one-task bound; with limits, observed in 30,000 random runs and held by a 2,000-case test.
+- The built-in allocator reads `balanced`. This follows from its one-task bound without capacity limits. With limits it was false when this section was first written; see section 10.
 - `max_skew_ratio` no longer affects CLI results (D-12).
 - D-2 is unchanged in outcome: counts `[1, 0, 0, 0]` are a best achievable split and read `balanced`.
 - Unevenness forced by capacity now reads `balanced`; `weighted_skew_ratio` still shows it.
-- Five earlier tests asserted the previous label rule and were updated, each keeping a case that is still unfair.
+- Five earlier tests asserted the previous label rule and were updated. Three keep a case that is still unfair; the extreme-weight test and the CLI fixture test now assert only the balanced outcome.
 
 Tests: `TestExcessSkew`, `test_allocator_output_is_always_a_best_achievable_split`. Suite: 179 passed.
+
+## 10. Review Fix: Shares With Capacity Limits
+
+Review found that the quota method as committed in `393f815` starved a heavy agent while capped agents filled: it left full agents' tasks out of the total, so one uncapped agent of weight 100 beside 1,000 agents of capacity 1 received 1 of 200 tasks (share 18). The earlier random tests did not produce that shape.
+
+Shares are now `min(capacity, level * weight)` over all assigned tasks. A targeted search of 520,454 prefixes with capacity limits found every agent within floor and ceiling of its share and every run at excess 1.0. Uncapped assignments are unchanged. Candidates are kept in two heaps, so 20,000 tasks over 10,000 agents take 0.22 s (review measured 23 s before). A task on an agent with no share at all (capacity 0, or not listed) is now scored as excess instead of 1.0.
+
+Tests: `TestSharesWithCapacity`, `TestTaskOnAZeroShareAgent`. Suite: 184 passed. This fix has not been independently reviewed.

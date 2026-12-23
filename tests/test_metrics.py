@@ -223,3 +223,16 @@ class TestExcessSkew:
     def test_nothing_assigned_is_balanced(self):
         m = _metrics([(1, 0), (3, 0)])
         assert m.excess_skew_ratio == 1.0
+
+
+class TestTaskOnAZeroShareAgent:
+    """A task on an agent that should hold nothing is never on target."""
+
+    def test_task_given_to_a_zero_capacity_agent(self):
+        m = _capped([(1, 0, 1), (1, None, 0)])
+        assert m.excess_skew_ratio == 2.0
+
+    def test_task_given_to_an_agent_that_is_not_listed(self):
+        decisions = [AllocationDecision(task_id="t1", agent_id="ghost")]
+        m = compute_metrics(decisions, [Agent(agent_id="a")], PolicyConfig())
+        assert m.excess_skew_ratio == 2.0
