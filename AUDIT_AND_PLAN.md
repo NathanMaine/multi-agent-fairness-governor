@@ -56,7 +56,7 @@ No P0: with well-formed input the allocator meets every core outcome. Each P1 be
 | F-03 | P1 | COMPLETED `25c7dd9`: `TestIdentifiers` | Data integrity | `src/loader.py:61`, `src/loader.py:87`, `src/allocator.py:60-62` | Duplicate `agent_id` entries merge: a `capacity: 0` entry is silently overridden by a later `capacity: 5`. Duplicate `task_id` is assigned twice. `null` becomes the literal id `"None"`. | Reject null, boolean, container, blank and duplicate ids in the loaders. | Loader tests per case. |
 | F-04 | P1 | COMPLETED `49eaece`, `806efa6`: `TestCliErrors`, `TestCliErrorEdges` | Failure semantics | `src/cli.py:38-41`, `src/cli.py:72-83`, `src/loader.py:34` | Bad input or unwritable paths print raw tracebacks. YAML syntax errors carry no file path. A failed `--log` after `--out` does not say that the output was already written. `PLAN.md:5` promises clear errors. | Catch expected errors in the CLI and raise `ClickException`. Wrap YAML and encoding errors with the path. | CLI tests assert exit 1, message text, no traceback. |
 | F-05 | P1 | COMPLETED `d52304c`: `TestEvidenceExplainsRun`, `TestPartialCompletion` | Governance, silent failure | `src/evidence.py:25`, `src/evidence.py:44-51`, `src/cli.py:87` | With every task unassigned, evidence says `task_count: 2, fairness_label: balanced` and records no drop. `policy_id` is the strategy name, so different policy settings are indistinguishable. The summary says `2 tasks allocated` when 0 were. | Add `unassigned_count` and `policy_hash` to the record (additive). Report assigned of total in the summary. | Unit and CLI tests on record fields and summary text. |
-| F-06 | P2 | DEFERRED | Resource limits | `src/allocator.py:37-39`, `src/allocator.py:72` | The rotation list is materialised as sum of weights, so a weight like `1000000000` exhausts memory. With all agents full, each remaining task scans the whole rotation. | Iterate (agent, remaining weight) pairs instead of expanding, preserving output order, or cap the weight. Review measured `weight: 1000000000` at about 16 GB peak memory, and `10^19` raises an uncaught `OverflowError`. Since `806efa6`, the float form `1000000000.0` takes the same path instead of failing with `TypeError`. | Golden-order test plus a large-weight test. |
+| F-06 | P2 | COMPLETED: `TestInterleavedWeights`, section 8 | Resource limits | `src/allocator.py:37-39`, `src/allocator.py:72` | The rotation list is materialised as sum of weights, so a weight like `1000000000` exhausts memory. With all agents full, each remaining task scans the whole rotation. | Iterate (agent, remaining weight) pairs instead of expanding, preserving output order, or cap the weight. Review measured `weight: 1000000000` at about 16 GB peak memory, and `10^19` raises an uncaught `OverflowError`. Since `806efa6`, the float form `1000000000.0` takes the same path instead of failing with `TypeError`. | Golden-order test plus a large-weight test. |
 | F-07 | P2 | DEFERRED | Contract validation | `src/loader.py:61-63`, `src/loader.py:87-89`, `src/loader.py:103-107` | Unknown keys are ignored, so typos such as `respect_priorty` or `wieght` silently apply defaults. | Warn on stderr. Rejecting is a contract change (see D-6). | CLI test for the warning. |
 | F-08 | P2 | DEFERRED | Output safety | `src/cli.py:73-74` | `--out` is not written atomically and may overwrite an input file or collide with `--log`. | Write to a temp file then rename; reject path collisions. | Failure-injection and collision tests. |
 | F-09 | P2 | DEFERRED | Verification blind spot | `TASKS.md:4`, `tests/test_cli.py:97-107`, `tests/test_allocator.py:58` | `TASKS.md` marks expected outputs and YAML fixtures done, but neither exists and no test loads YAML. The capacity CLI test asserts only that a key exists. The determinism test uses `zip` and would pass on empty results. | Add golden fixtures, a YAML fixture and stronger assertions. | The new tests. |
@@ -90,7 +90,9 @@ Open decisions. None of these were changed, because the repo does not settle the
 | D-6 | Reject unknown keys? | Ignored today. `SPEC.md:54` reserves `group` and `tenant_id` on tasks. | Warn first, reject later. |
 | D-7 | Fractional weights? | `SPEC.md:72` says weight is "numeric"; only integers have ever worked. | Keep integers and update the SPEC. |
 | D-8 | Should `max_skew_ratio` constrain allocation? | Used only for labelling; `SPEC.md` 3.3 says "if possible". | D-1 is settled, so this can now be decided. |
-| D-9 | Should the allocator interleave weights? | Weights 10 and 10 with 10 tasks give 10/0 (`_build_rotation` in `src/allocator.py`), although 5/5 is possible. | Use smooth weighted round-robin. It changes allocation output, so confirm first. |
+| D-9 | Should the allocator interleave weights? | **Resolved 2026-12-23:** yes. See section 8. | Done. |
+| D-10 | Should the label compare with the best achievable split? | Tasks cannot be split: weights 1 and 10 with 4 tasks give the closest possible 0/4, which reads `strong_imbalance` (4.0). | Label the excess over the best achievable split, or suppress the label for batches smaller than the sum of the weights. |
+| D-11 | Should evidence name the allocation algorithm? | `policy_hash` covers policy settings only, so records written before and after section 8 look the same although assignments differ. | Add an `allocator_version` field. |
 
 ## 6. Post-Remediation Health
 
@@ -118,3 +120,19 @@ Effects:
 - The allocator fills weight blocks in turn, so a batch that is not a whole multiple of the sum of the weights can read as imbalanced (see D-9). Capacity limits are not adjusted for.
 
 Tests: `TestWeightedSkew`, `TestWeightedSkewIdleAgents`, `TestWeightedSkewOutput`. Suite: 149 passed.
+
+## 8. Follow-up: Interleaved Weights (D-9, F-06)
+
+Each task goes to the eligible agent with the smallest `(assigned + 1/2) / weight`, ties to list order (Webster / Sainte-Lague apportionment), replacing the expanded rotation. Smooth weighted round-robin was suggested in D-9; this rule was chosen because it keeps no state beyond the counts and stays proportional when an agent reaches capacity.
+
+Measured against the allocator at `4558dce` on random inputs:
+
+| Measure | Before | After |
+|---|---|---|
+| Worst tasks above / below an agent's weighted share (20,000 cases, up to 8 agents, weights 1 to 20) | 17.01 / 16.49 | 1.23 / 1.15 |
+| Allocation with all weights 1 (20,000 cases) | reference | identical |
+| Allocation with equal weights above 1 (5,000 cases) | reference | 120 identical; blocks now alternate |
+
+Assignments change for the same input whenever a weight is above 1, including the shipped example (counts are unchanged there). 100,000 tasks over 100 agents run in 0.35 s. The large-weight memory problem (F-06) is gone, and `weighted_skew_ratio` is clamped to a finite number for extreme weight ratios.
+
+Tests: `TestInterleavedWeights`. Suite: 160 passed. Not independently reviewed.

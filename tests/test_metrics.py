@@ -1,5 +1,7 @@
 """Tests for fairness metrics computation and labeling."""
 
+import sys
+
 import pytest
 
 from src.metrics import _derive_label, compute_metrics
@@ -151,3 +153,9 @@ class TestWeightedSkewIdleAgents:
     def test_one_task_on_the_heaviest_agent_is_balanced(self):
         m = _metrics([(10, 1), (1, 0)])
         assert m.weighted_skew_ratio == 1.0
+
+
+def test_extreme_weight_ratio_stays_a_finite_number():
+    m = _metrics([(1, 1), (10**400, 0)])
+    assert m.weighted_skew_ratio == sys.float_info.max
+    assert m.fairness_label == "strong_imbalance"

@@ -170,3 +170,45 @@ class TestAllocateEdgeCases:
         assert decisions[0].task_id == "t1"
         assert decisions[0].agent_id == "a"
         assert len(unassigned) == 0
+
+
+def _sequence(weights, task_count, capacities=None):
+    """Return the agent index chosen for each task, in task order."""
+    capacities = capacities or [None] * len(weights)
+    agents = [
+        Agent(agent_id=str(i), weight=w, capacity=c)
+        for i, (w, c) in enumerate(zip(weights, capacities))
+    ]
+    tasks = [Task(task_id=f"t{n}") for n in range(task_count)]
+    decisions, _ = allocate(tasks, agents, PolicyConfig())
+    return [int(d.agent_id) for d in decisions]
+
+
+class TestInterleavedWeights:
+    """Every batch size is split in proportion to weight, not block by block."""
+
+    def test_batch_smaller_than_weight_sum_is_split_evenly(self):
+        seq = _sequence([10, 10], 10)
+        assert (seq.count(0), seq.count(1)) == (5, 5)
+
+    def test_heavier_agent_is_interleaved_in_a_fixed_order(self):
+        assert _sequence([1, 3], 8) == [1, 0, 1, 1, 1, 0, 1, 1]
+
+    @pytest.mark.parametrize("weights", [(1, 1), (1, 3), (2, 5), (10, 1), (7, 9)])
+    def test_two_agents_stay_within_half_a_task_of_their_share(self, weights):
+        seq = _sequence(list(weights), 3 * sum(weights))
+        for n in range(1, len(seq) + 1):
+            share = n * weights[0] / sum(weights)
+            assert abs(seq[:n].count(0) - share) <= 0.5, n
+
+    def test_multiple_of_weight_sum_is_exact(self):
+        seq = _sequence([3, 1, 5, 2], 22)
+        assert [seq.count(i) for i in range(4)] == [6, 2, 10, 4]
+
+    def test_remaining_agents_stay_proportional_when_one_is_full(self):
+        seq = _sequence([5, 2, 1], 12, capacities=[0, None, None])
+        assert [seq.count(i) for i in range(3)] == [0, 8, 4]
+
+    def test_very_large_weights_do_not_exhaust_memory(self):
+        seq = _sequence([10**19, 10**19], 4)
+        assert seq == [0, 1, 0, 1]

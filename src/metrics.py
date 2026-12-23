@@ -5,6 +5,7 @@ weighted_skew_ratio. The fairness label compares weighted_skew_ratio with the
 policy's max_skew_ratio threshold.
 """
 
+import sys
 from fractions import Fraction
 from typing import Dict, List, Optional
 
@@ -84,7 +85,8 @@ def _weighted_skew(counts: Dict[str, int], weights: Dict[str, int]) -> float:
     highest = max(Fraction(n, weights.get(a, 1)) for a, n in counts.items())
     floor = Fraction(1, max(weights.values(), default=1))
     lowest = max(floor, min(Fraction(n, weights.get(a, 1)) for a, n in counts.items()))
-    return float(highest / lowest)
+    # Clamp so that absurd weight ratios still serialise as a JSON number.
+    return float(min(highest / lowest, Fraction(sys.float_info.max)))
 
 
 def _derive_label(skew_ratio: float, max_skew_ratio: float) -> str:

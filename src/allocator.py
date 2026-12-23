@@ -1,4 +1,4 @@
-"""Weighted round-robin allocator with optional priority ordering and capacity.
+"""Interleaved weighted round-robin allocator with priority ordering and capacity.
 
 The allocator is deterministic: given the same inputs, it always produces the
 same allocation.  This makes it straightforward to test and reason about.
@@ -8,16 +8,17 @@ Algorithm
 1. If ``respect_priority`` is enabled, tasks are sorted by priority
    (high > normal > low).  Within the same priority level, original order is
    preserved (stable sort).
-2. An agent rotation is built from the agent list, expanding each agent by
-   its ``weight``.  For example, agents ``[A(w=1), B(w=2), C(w=1)]`` produce
-   the rotation ``[A, B, B, C]``.
-3. A round-robin pointer iterates over the rotation.  For each task the
-   allocator picks the next agent in the rotation that has not reached its
-   capacity.  If the full rotation is exhausted without finding an eligible
-   agent, the task is marked as unassigned.
+2. Each task goes to the agent with the smallest ``(assigned + 1/2) / weight``
+   among those below capacity.  Ties go to the agent listed first.  This is the
+   Webster (Sainte-Lague) apportionment rule: heavier agents are interleaved
+   with lighter ones, so a batch of any size is split close to proportionally.
+   With equal weights it is plain round-robin.
+3. If every agent is at capacity, the task is marked as unassigned.
 """
 
-from typing import Dict, List, Optional, Tuple
+import heapq
+from fractions import Fraction
+from typing import Dict, List, Tuple
 
 from src.models import Agent, AllocationDecision, PolicyConfig, Task, PRIORITY_ORDER
 
@@ -29,15 +30,9 @@ def _sort_tasks(tasks: List[Task], respect_priority: bool) -> List[Task]:
     return sorted(tasks, key=lambda t: PRIORITY_ORDER.get(t.priority, 99))
 
 
-def _build_rotation(agents: List[Agent]) -> List[Agent]:
-    """Expand agents by weight into a round-robin rotation list.
-
-    Example: agents [A(w=1), B(w=2)] -> [A, B, B].
-    """
-    rotation: List[Agent] = []
-    for agent in agents:
-        rotation.extend([agent] * agent.weight)
-    return rotation
+def _rank(assigned: int, weight: int) -> Fraction:
+    """Return the agent's claim on the next task; the smallest value wins."""
+    return Fraction(2 * assigned + 1, weight)
 
 
 def allocate(
@@ -45,46 +40,27 @@ def allocate(
     agents: List[Agent],
     policy: PolicyConfig,
 ) -> Tuple[List[AllocationDecision], List[str]]:
-    """Assign tasks to agents using weighted round-robin.
+    """Assign tasks to agents in proportion to their weights.
 
     Returns a tuple of (allocation decisions, unassigned task ids).
     """
-    if not agents:
-        return [], [t.task_id for t in tasks]
-
-    sorted_tasks = _sort_tasks(tasks, policy.respect_priority)
-    rotation = _build_rotation(agents)
-    rotation_len = len(rotation)
-
-    # Track how many tasks each agent has been assigned.
-    counts: Dict[str, int] = {a.agent_id: 0 for a in agents}
-    # Quick lookup for capacity limits.
-    capacity: Dict[str, Optional[int]] = {a.agent_id: a.capacity for a in agents}
+    counts: Dict[int, int] = {i: 0 for i in range(len(agents))}
+    # Agents that can still take work, ordered by (rank, list position).
+    queue = [(_rank(0, a.weight), i) for i, a in enumerate(agents) if a.capacity != 0]
+    heapq.heapify(queue)
 
     decisions: List[AllocationDecision] = []
     unassigned: List[str] = []
 
-    pointer = 0  # Current position in the rotation.
-
-    for task in sorted_tasks:
-        assigned = False
-        # Try up to a full cycle of the rotation to find an eligible agent.
-        for offset in range(rotation_len):
-            idx = (pointer + offset) % rotation_len
-            candidate = rotation[idx]
-            cap = capacity[candidate.agent_id]
-            if cap is None or counts[candidate.agent_id] < cap:
-                decisions.append(
-                    AllocationDecision(
-                        task_id=task.task_id,
-                        agent_id=candidate.agent_id,
-                    )
-                )
-                counts[candidate.agent_id] += 1
-                pointer = (idx + 1) % rotation_len
-                assigned = True
-                break
-        if not assigned:
+    for task in _sort_tasks(tasks, policy.respect_priority):
+        if not queue:
             unassigned.append(task.task_id)
+            continue
+        _, index = heapq.heappop(queue)
+        agent = agents[index]
+        decisions.append(AllocationDecision(task_id=task.task_id, agent_id=agent.agent_id))
+        counts[index] += 1
+        if agent.capacity is None or counts[index] < agent.capacity:
+            heapq.heappush(queue, (_rank(counts[index], agent.weight), index))
 
     return decisions, unassigned

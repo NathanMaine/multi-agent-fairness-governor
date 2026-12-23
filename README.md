@@ -42,7 +42,7 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
 - `src/` -- Python implementation
   - `models.py` -- dataclasses for Task, Agent, PolicyConfig, AllocationDecision, AllocationMetrics, EvidenceEntry
   - `loader.py` -- JSON/YAML input loaders with validation
-  - `allocator.py` -- deterministic weighted round-robin allocator
+  - `allocator.py` -- deterministic interleaved weighted round-robin allocator
   - `metrics.py` -- fairness metrics computation and labeling
   - `evidence.py` -- append-only JSONL evidence logging
   - `cli.py` -- Click CLI entry point
@@ -102,12 +102,12 @@ Each run appends a single JSONL line containing the timestamp, policy identifier
 ```json
 {
   "allocation": [
-    { "task_id": "t2", "agent_id": "agent-a" },
-    { "task_id": "t5", "agent_id": "agent-b" },
-    { "task_id": "t1", "agent_id": "agent-b" },
-    { "task_id": "t3", "agent_id": "agent-c" },
-    { "task_id": "t6", "agent_id": "agent-a" },
-    { "task_id": "t4", "agent_id": "agent-b" }
+    { "task_id": "t2", "agent_id": "agent-b" },
+    { "task_id": "t5", "agent_id": "agent-a" },
+    { "task_id": "t1", "agent_id": "agent-c" },
+    { "task_id": "t3", "agent_id": "agent-b" },
+    { "task_id": "t6", "agent_id": "agent-b" },
+    { "task_id": "t4", "agent_id": "agent-a" }
   ],
   "metrics": {
     "task_count_per_agent": {
@@ -137,9 +137,10 @@ python -m pytest tests/ -v
 The allocator uses a **weighted round-robin** strategy:
 
 1. If `respect_priority` is enabled in the policy, tasks are sorted by priority (high > normal > low). Within the same priority level, original order is preserved (stable sort).
-2. An agent rotation is built by expanding each agent by its weight. For example, agents `[A(w=1), B(w=2), C(w=1)]` produce the rotation `[A, B, B, C]`.
-3. A round-robin pointer iterates over the rotation. For each task, the allocator picks the next agent that has not reached its capacity limit.
-4. If no agent can accept a task (all at capacity), the task is marked as unassigned.
+2. Each task goes to the agent with the smallest `(assigned + 1/2) / weight` among those below capacity; ties go to the agent listed first. This is the Webster (Sainte-Lague) apportionment rule. For example, agents `[A(w=1), B(w=2), C(w=1)]` receive tasks in the order `B, A, C, B`, then repeat.
+3. If no agent can accept a task (all at capacity), the task is marked as unassigned.
+
+Heavier agents are interleaved with lighter ones, so a batch of any size is split close to proportionally, and a batch that is a whole multiple of the sum of the weights is split exactly (capacity permitting). With equal weights the order is plain round-robin. Versions before this rule filled each agent's whole weight block in turn, so they assign different agents to the same tasks whenever a weight is above 1.
 
 The allocator is **deterministic**: given the same inputs, it always produces the same output.
 
@@ -154,13 +155,13 @@ The allocator is **deterministic**: given the same inputs, it always produces th
   - `mild_imbalance` -- > 1.5 and <= max_skew_ratio (from policy)
   - `strong_imbalance` -- > max_skew_ratio
 
-The allocator fills each agent's weight block in turn, so a batch that is not a whole multiple of the sum of the weights can read as imbalanced. For example, weights 10 and 10 with 10 tasks give all 10 to the first agent. Capacity limits are not adjusted for: an agent held below its share by `capacity` raises the skew.
+Tasks cannot be split, so a small batch can read as imbalanced even when no closer split exists. For example, weights 1 and 10 with 4 tasks give all 4 to the heavier agent and a weighted skew of 4. Capacity limits are not adjusted for: an agent held below its share by `capacity` raises the skew.
 
 ## Input Formats
 
 All inputs are JSON files. YAML is also supported if PyYAML is installed.
 
-Task and agent ids must be non-blank and unique. `weight` and `capacity` must be whole numbers (omit `capacity` for no limit), and `respect_priority` must be `true` or `false`. Invalid input stops the run with a one-line error before anything is written. One known exception: very large weights are not yet bounded and can exhaust memory or print a traceback.
+Task and agent ids must be non-blank and unique. `weight` and `capacity` must be whole numbers (omit `capacity` for no limit), and `respect_priority` must be `true` or `false`. Invalid input stops the run with a one-line error before anything is written.
 
 See the `fixtures/` directory for example files:
 
