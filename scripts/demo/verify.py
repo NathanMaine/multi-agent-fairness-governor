@@ -147,7 +147,7 @@ def check_links(repo: Path) -> List[str]:
     for link in re.findall(r"\]\(([^)\s]+)\)", readme):
         if link.startswith(("#", "http://", "https://", "mailto:")):
             continue
-        target = repo / link.split("#")[0]
+        target = repo / re.split(r"[?#]", link)[0]
         if not target.exists():
             problems.append(f"README.md: missing link target {link}")
         elif target.suffix.lower() in MEDIA and target.stat().st_size <= 5 * 1024:

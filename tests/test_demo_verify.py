@@ -64,6 +64,15 @@ def test_fails_on_a_broken_readme_link(repo):
     assert verify.main([], repo=repo) == 1
 
 
+def test_readme_link_with_a_query_is_checked_against_the_file(repo):
+    (repo / "docs").mkdir()
+    (repo / "docs" / "clip.mp4").write_bytes(b"\x00" * 6000)
+    (repo / "README.md").write_text("[x](docs/clip.mp4?raw=true)\n")
+    assert verify.check_links(repo) == []
+    (repo / "docs" / "clip.mp4").write_bytes(b"\x00")
+    assert verify.check_links(repo) == ["docs/clip.mp4?raw=true: only 1 bytes"]
+
+
 def test_screen_text_that_reads_nothing_expected_is_a_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(verify, "ocr", lambda path: "unreadable noise")
     (tmp_path / "a.png").write_bytes(b"")

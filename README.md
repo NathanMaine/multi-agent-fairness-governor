@@ -10,7 +10,7 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
 
 ![End-to-end demo: seven scenes from configuration through allocation, guardrails and verification](docs/demo/gifs/01-hero-walkthrough.gif)
 
-[Full-resolution video (MP4)](docs/demo/videos/01-hero-walkthrough.mp4) | [Run the demo yourself](#one-command-demo)
+[Download the full-resolution video (MP4)](docs/demo/videos/01-hero-walkthrough.mp4?raw=true) | [Run the demo yourself](#one-command-demo)
 
 Every command in the demo was run on synthetic data, and what it printed is shown in full. For display only: each allocation entry and the per-agent counts are put on one line, evidence timestamps are pinned to a fixed date, colour codes are removed, the temporary folder appears as `/workspace`, `python` stands for the interpreter that ran the capture, and `(exit code 1)` is added after rejected runs. The checks in the last scene run from the repository root.
 
