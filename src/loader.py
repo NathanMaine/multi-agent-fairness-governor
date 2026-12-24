@@ -5,7 +5,7 @@ Loads JSON or YAML files and validates them into typed dataclass instances.
 
 import json
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, FrozenSet, List, Set, Tuple
 
 try:
     import yaml
@@ -13,6 +13,47 @@ except ImportError:
     yaml = None  # type: ignore[assignment]
 
 from src.models import Agent, PolicyConfig, Task
+
+# "group" and "tenant_id" are reserved by SPEC.md 3.1: accepted on tasks, not used.
+_TASK_KEYS = frozenset({"task_id", "priority", "group", "tenant_id"})
+_AGENT_KEYS = frozenset({"agent_id", "weight", "capacity"})
+_POLICY_KEYS = frozenset({"strategy", "respect_priority", "max_skew_ratio"})
+
+
+def _unique_object(pairs: List[Tuple[str, object]]) -> Dict[str, object]:
+    """Build a JSON object, rejecting a key that appears twice."""
+    obj: Dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"repeated key {key!r}")
+        obj[key] = value
+    return obj
+
+
+if yaml is not None:
+
+    class _UniqueKeyLoader(yaml.SafeLoader):
+        """SafeLoader that rejects a mapping with a repeated key."""
+
+        def __init__(self, stream: str) -> None:
+            super().__init__(stream)
+            self._checked: Set[object] = set()
+
+        def flatten_mapping(self, node: yaml.MappingNode) -> None:
+            # Every mapping passes through here, merge sources included. Check it
+            # once, before "<<" expansion adds keys that may legally be overridden.
+            if node not in self._checked:
+                self._checked.add(node)
+                seen: Set[Tuple[str, str]] = set()
+                for key_node, _ in node.value:
+                    if not isinstance(key_node, yaml.ScalarNode):
+                        continue
+                    key = (key_node.tag, key_node.value)
+                    if key in seen:
+                        line = key_node.start_mark.line + 1
+                        raise ValueError(f"repeated key {key_node.value!r} (line {line})")
+                    seen.add(key)
+            super().flatten_mapping(node)
 
 
 def _read_file(path: str) -> str:
@@ -35,16 +76,24 @@ def _parse(path: str, text: str) -> object:
                 "PyYAML is required to load YAML files. Install it with: pip install pyyaml"
             )
         try:
-            return yaml.safe_load(text)
+            return yaml.load(text, Loader=_UniqueKeyLoader)
         except Exception as exc:  # PyYAML also leaks KeyError, IndexError, and others.
             raise ValueError(
                 f"Failed to parse YAML from {path}: {type(exc).__name__}: {exc}"
             ) from exc
     # Default to JSON for .json or any other extension.
     try:
-        return json.loads(text)
-    except (json.JSONDecodeError, RecursionError) as exc:
+        return json.loads(text, object_pairs_hook=_unique_object)
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"Failed to parse JSON from {path}: {exc}") from exc
+
+
+def _check_keys(entry: Dict[str, object], allowed: FrozenSet[str], where: str) -> None:
+    """Reject a key the loader would otherwise ignore, such as a misspelling."""
+    for key in entry:
+        if key not in allowed:
+            names = ", ".join(sorted(allowed))
+            raise ValueError(f"{where} has unknown key {key!r} (allowed: {names})")
 
 
 def _read_id(entry: Dict[str, object], key: str, label: str, index: int, seen: Set[str]) -> str:
@@ -80,6 +129,7 @@ def load_tasks(path: str) -> List[Task]:
     for i, entry in enumerate(data):
         if not isinstance(entry, dict):
             raise ValueError(f"Task entry at index {i} must be an object, got {type(entry).__name__}")
+        _check_keys(entry, _TASK_KEYS, f"Task entry at index {i}")
         tasks.append(
             Task(
                 task_id=_read_id(entry, "task_id", "Task", i, seen),
@@ -105,6 +155,7 @@ def load_agents(path: str) -> List[Agent]:
     for i, entry in enumerate(data):
         if not isinstance(entry, dict):
             raise ValueError(f"Agent entry at index {i} must be an object, got {type(entry).__name__}")
+        _check_keys(entry, _AGENT_KEYS, f"Agent entry at index {i}")
         agents.append(
             Agent(
                 agent_id=_read_id(entry, "agent_id", "Agent", i, seen),
@@ -123,6 +174,7 @@ def load_policy(path: str) -> PolicyConfig:
         raise ValueError(
             f"Policy file must contain a JSON object, got {type(data).__name__}"
         )
+    _check_keys(data, _POLICY_KEYS, "Policy file")
     return PolicyConfig(
         strategy=data.get("strategy", "weighted_round_robin"),
         respect_priority=data.get("respect_priority", True),

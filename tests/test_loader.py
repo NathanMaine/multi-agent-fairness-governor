@@ -187,3 +187,99 @@ class TestIdentifiers:
         path = tmp_path / "tasks.yaml"
         path.write_text("- task_id: 2026-01-01\n")
         assert load_tasks(str(path))[0].task_id == "2026-01-01"
+
+
+def _load(tmp_path, loader, name, text):
+    path = tmp_path / name
+    path.write_text(text)
+    return loader(str(path))
+
+
+class TestUnknownKeys:
+    """A misspelled key must not silently fall back to a default."""
+
+    @pytest.mark.parametrize(
+        "loader, text, key",
+        [
+            (load_tasks, '[{"task_id": "t1", "prioirty": "high"}]', "prioirty"),
+            (load_agents, '[{"agent_id": "a", "capacty": 0}]', "capacty"),
+            (load_agents, '[{"agent_id": "a", "Weight": 2}]', "Weight"),
+            (load_policy, '{"max_skew_ration": 1.5}', "max_skew_ration"),
+        ],
+    )
+    def test_unknown_json_key_raises(self, tmp_path, loader, text, key):
+        with pytest.raises(ValueError, match=f"unknown key '{key}'"):
+            _load(tmp_path, loader, "input.json", text)
+
+    def test_unknown_yaml_key_raises(self, tmp_path):
+        with pytest.raises(ValueError, match="unknown key 'capacty'"):
+            _load(tmp_path, load_agents, "agents.yaml", "- agent_id: a\n  capacty: 0\n")
+
+    def test_message_names_the_entry_and_the_allowed_keys(self, tmp_path):
+        with pytest.raises(ValueError) as exc:
+            _load(tmp_path, load_agents, "agents.json", '[{"agent_id": "a"}, {"agent_id": "b", "cap": 1}]')
+        assert str(exc.value) == (
+            "Agent entry at index 1 has unknown key 'cap' (allowed: agent_id, capacity, weight)"
+        )
+
+    def test_reserved_task_keys_are_accepted(self, tmp_path):
+        tasks = _load(tmp_path, load_tasks, "tasks.json", '[{"task_id": "t1", "group": "g", "tenant_id": "x"}]')
+        assert tasks[0].task_id == "t1"
+
+
+class TestRepeatedKeys:
+    """Parsers keep the last of a repeated key, which can undo a limit."""
+
+    @pytest.mark.parametrize(
+        "loader, name, text, key",
+        [
+            (load_agents, "a.json", '[{"agent_id": "a", "capacity": 0, "capacity": 9}]', "capacity"),
+            (load_tasks, "t.json", '[{"task_id": "t1", "priority": "high", "priority": "low"}]', "priority"),
+            (load_policy, "p.json", '{"respect_priority": true, "respect_priority": false}', "respect_priority"),
+            (load_agents, "a.yaml", "- agent_id: a\n  capacity: 0\n  capacity: 9\n", "capacity"),
+            (load_agents, "a.yml", '- {agent_id: a, capacity: 0, "capacity": 9}\n', "capacity"),
+            (load_policy, "p.yaml", "respect_priority: true\nrespect_priority: false\n", "respect_priority"),
+        ],
+    )
+    def test_repeated_key_raises(self, tmp_path, loader, name, text, key):
+        with pytest.raises(ValueError, match=f"repeated key '{key}'"):
+            _load(tmp_path, loader, name, text)
+
+    def test_repeated_yaml_merge_key_raises(self, tmp_path):
+        text = (
+            "- &one {agent_id: a, capacity: 0}\n"
+            "- &two {agent_id: b, capacity: 9}\n"
+            "- {<<: *one, <<: *two, agent_id: c}\n"
+        )
+        with pytest.raises(ValueError, match="repeated key '<<'"):
+            _load(tmp_path, load_agents, "a.yaml", text)
+
+    def test_repeated_key_inside_a_merge_source_raises(self, tmp_path):
+        text = "- {<<: {capacity: 0, capacity: 9}, agent_id: a}\n"
+        with pytest.raises(ValueError, match="repeated key 'capacity'"):
+            _load(tmp_path, load_agents, "a.yaml", text)
+
+    def test_yaml_merge_override_is_not_a_repeat(self, tmp_path):
+        text = (
+            "- &base {agent_id: a, weight: 2, capacity: 1}\n"
+            "- &mid {<<: *base, agent_id: b, capacity: 2}\n"
+            "- {<<: *mid, agent_id: c}\n"
+        )
+        agents = _load(tmp_path, load_agents, "a.yaml", text)
+        assert [(a.agent_id, a.weight, a.capacity) for a in agents] == [("a", 2, 1), ("b", 2, 2), ("c", 2, 2)]
+
+    def test_nested_merge_source_is_not_a_repeat(self, tmp_path):
+        """A merge source can be flattened before it is built on its own."""
+        text = (
+            "- &base {agent_id: a, capacity: 1}\n"
+            "- {<<: &mid {<<: *base, capacity: 2}, agent_id: b}\n"
+            "- {<<: *mid, agent_id: c}\n"
+        )
+        agents = _load(tmp_path, load_agents, "a.yaml", text)
+        assert [a.capacity for a in agents] == [1, 2, 2]
+
+
+class TestYamlStaysSafe:
+    def test_python_tags_are_rejected(self, tmp_path):
+        with pytest.raises(ValueError, match="Failed to parse YAML"):
+            _load(tmp_path, load_tasks, "t.yaml", '- !!python/object/apply:os.getcwd []\n')
