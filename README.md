@@ -37,7 +37,7 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] Raw, weight-adjusted and best-achievable skew ratios, with a fairness label
 - [x] Input validation with one-line error messages
 - [x] Evidence log with policy digest and unassigned count
-- [x] 304 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] 309 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
 - [ ] Continuous integration
 
