@@ -28,9 +28,10 @@ PATTERNS = [
     ("secret", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     ("secret", r"(?i:password|passwd|secret|api[_-]?key|token)[\"']?\s*[:=]\s*[\"']?[^\s\"',()\[\]{}]{8,}"),
     ("secret", r"[a-z][a-z0-9+.-]*://[^\s/:@\"']+:[^\s/@\"']+@"),
-    ("private IP", r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])"
-                   r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?![\d.])"),
-    ("private IP", r"(?<![0-9A-Za-z:])(?:f[cd][0-9a-f]{2}|fe80):[0-9a-f]{0,4}:[0-9a-f:]*"),
+    # A neighbouring digit or dotted digit means a longer number. A full stop alone does not.
+    ("private IP", r"(?<!\d)(?<!\d\.)(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])"
+                   r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?!\.?\d)"),
+    ("private IP", r"(?i)(?<![0-9a-z:])(?:f[cd][0-9a-f]{2}|fe80):[0-9a-f]{0,4}:[0-9a-f:]*"),
     ("local path", r"/(?:Users|home)/[A-Za-z0-9._-]+"),
     ("local path", r"(?<![\w.])/(?:Volumes|mnt|root)/[A-Za-z0-9._-]+"),
     ("local path", r"(?<!\w)~/[A-Za-z0-9._-]+"),

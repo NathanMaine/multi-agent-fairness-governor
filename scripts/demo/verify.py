@@ -161,13 +161,17 @@ def check_links(repo: Path) -> List[str]:
 
 def main(argv: Sequence[str] = (), repo: Path = REPO) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", default="origin/main", help="revision to diff against")
-    base = parser.parse_args(list(argv)).base
+    parser.add_argument("--base", help="revision to diff against (default: origin/main)")
+    named = parser.parse_args(list(argv)).base
+    base = "origin/main" if named is None else named
     known = subprocess.run(
         ["git", "rev-parse", "--verify", "-q", base], cwd=str(repo), capture_output=True,
         timeout=30, check=False,
     )
-    base = base if known.returncode == 0 else "HEAD"
+    if known.returncode != 0:
+        if named is not None:  # Falling back would check less than was asked for.
+            parser.error(f"unknown revision for --base: {named!r}")
+        base = "HEAD"  # A clone without the default remote branch: check uncommitted work.
 
     blocklist = leakscan.local_blocklist(repo)
     paths = targets(repo, base)

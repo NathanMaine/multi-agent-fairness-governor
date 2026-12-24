@@ -11,6 +11,7 @@ Usage::
 """
 
 import json
+import os
 import sys
 from typing import Optional
 
@@ -27,6 +28,16 @@ def _error(message: str) -> click.ClickException:
     return click.ClickException(" ".join(message.splitlines()))
 
 
+def _same_file(first: str, second: str) -> bool:
+    """True if both paths name one regular file, or would once it is created.
+
+    Devices and pipes are left alone, so both outputs can go to the null device.
+    """
+    if os.path.exists(first) and os.path.exists(second):
+        return os.path.isfile(first) and os.path.samefile(first, second)
+    return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
+
+
 @click.group()
 def cli() -> None:
     """Multi-Agent Fairness Governor -- deterministic task allocation with fairness metrics."""
@@ -40,6 +51,16 @@ def cli() -> None:
 @click.option("--out", default=None, type=click.Path(), help="Path to write allocation output JSON.")
 def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Optional[str]) -> None:
     """Allocate tasks to agents using the configured policy and report fairness metrics."""
+    # A written file must not replace an input or the evidence log of the same run.
+    used = [("--tasks", tasks), ("--agents", agents), ("--policy", policy)]
+    for option, target in (("--out", out), ("--log", log)):
+        if not target:
+            continue
+        for other, path in used:
+            if _same_file(target, path):
+                raise click.UsageError(f"{option} and {other} name the same file; nothing was written.")
+        used.append((option, target))
+
     # Load inputs. Nothing is written until all three are valid.
     try:
         task_list = load_tasks(tasks)

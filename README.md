@@ -12,7 +12,7 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
 
 [Download the full-resolution video (MP4)](docs/demo/videos/01-hero-walkthrough.mp4?raw=true) | [Run the demo yourself](#one-command-demo)
 
-Every command in the demo was run on synthetic data, and what it printed is shown in full. For display only: each allocation entry and the per-agent counts are put on one line, evidence timestamps are pinned to a fixed date, colour codes are removed, the temporary folder appears as `/workspace`, `python` stands for the interpreter that ran the capture, and `(exit code 1)` is added after rejected runs. The checks in the last scene run from the repository root.
+Every command in the demo was run on synthetic data, and what it printed is shown in full. For display only: each allocation entry and the per-agent counts are put on one line, evidence timestamps are pinned to a fixed date, colour codes are removed, the temporary folder appears as `/workspace`, `python` stands for the interpreter that ran the capture, and the exit code is added after rejected runs. The checks in the last scene run from the repository root.
 
 ## Goals
 
@@ -37,12 +37,14 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] Raw, weight-adjusted and best-achievable skew ratios, with a fairness label
 - [x] Input validation with one-line error messages
 - [x] Evidence log with policy digest and unassigned count
-- [x] 255 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] 278 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
 - [ ] Continuous integration
 
 ## What's new
 
+- **Outputs cannot destroy inputs or history.** A run that names one file for `--out` and `--log`, or points either at an input, now stops with exit `2` before anything is read or written.
+- **A stricter privacy check.** It now finds private addresses next to a full stop or in capitals, and stops when a named `--base` revision does not exist.
 - **Fairer interleaving.** Agents are served by the Balinski-Young quota method, so a heavy agent no longer takes its whole block in one go.
 - **Capacity handled correctly.** What a full agent cannot take is spread over the others by weight.
 - **A label that means something.** `fairness_label` compares the result with the best achievable split instead of raw task counts.
@@ -50,9 +52,13 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - **Better evidence.** Records carry the unassigned count and a SHA-256 digest of the policy.
 - **A reproducible demo.** `scripts/demo/` records the media on this page and checks it for leaked local details.
 
+Rejected runs in action, ending with the shared-file case:
+
+![Clip of four rejected runs](docs/demo/gifs/03-input-guardrails.gif)
+
 ### What changed in December 2026
 
-An audit ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)) led to fixes and three changes in how fairness works.
+Two audit passes ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)) led to fixes and three changes in how fairness works.
 
 **Behavior you may notice if you used an earlier version:**
 
@@ -61,8 +67,9 @@ An audit ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)) led to fixes and three chang
 - Output has two new metrics, `weighted_skew_ratio` and `excess_skew_ratio`. Evidence records also gain `unassigned_count` and `policy_hash`.
 - Some input that used to run is now rejected: non-boolean `respect_priority` (including `0` and `1`), fractional `capacity`, boolean `weight` or `capacity`, `NaN` as `max_skew_ratio`, blank, null or duplicate ids, and bare YAML `yes`, `no`, `on` or `off` as an id.
 - With `--log`, standard output is now clean JSON; the confirmation message goes to standard error.
+- `--out` and `--log` can no longer name an input file or each other.
 
-**Fixed:** `"respect_priority": "false"` no longer leaves priority ordering on, a duplicate agent id no longer overrides a capacity limit, bad input no longer prints a traceback, and very large weights no longer exhaust memory.
+**Fixed:** `"respect_priority": "false"` no longer leaves priority ordering on, a duplicate agent id no longer overrides a capacity limit, bad input no longer prints a traceback, very large weights no longer exhaust memory, and one file named for both `--out` and `--log` no longer erases the evidence history.
 
 Open decisions and the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md).
 
@@ -78,14 +85,17 @@ flowchart TD
         P["policy"]
     end
     subgraph process["One process: python -m src allocate"]
+        C["Check options<br/>cli.py"]
         L["1 Load and validate<br/>loader.py, models.py"]
         AL["2 Allocate<br/>allocator.py"]
         M["3 Measure<br/>metrics.py"]
         R["4 Record<br/>evidence.py"]
     end
-    T --> L
-    A --> L
-    P --> L
+    T --> C
+    A --> C
+    P --> C
+    C -->|missing input or one file used twice| X(["exit 2, nothing written"])
+    C --> L
     L -->|invalid input| E(["exit 1, one-line error, nothing written"])
     L -->|all three valid| AL
     AL -->|assigned and unassigned tasks| M
@@ -97,13 +107,75 @@ flowchart TD
 
 | Subsystem | Takes in | Does | Hands on |
 |---|---|---|---|
-| `cli.py` | Command-line options | Runs the four stages in order and turns failures into one-line errors | Exit code, stdout, stderr |
+| `cli.py` | Command-line options | Rejects a file used twice, runs the four stages in order and turns failures into errors | Exit code, stdout, stderr |
 | `loader.py` and `models.py` | The three files | Parses, type-checks and rejects blank or repeated ids | Typed tasks, agents and policy |
 | `allocator.py` | Those objects | Orders tasks by priority, then picks an agent for each | Decisions and unassigned task ids |
 | `metrics.py` | Decisions and agents | Counts tasks, computes three skew ratios and a label | Metrics |
 | `evidence.py` | Policy and metrics | Builds a record with a policy digest and appends it | One JSON line |
 
-A run moves through these states: loaded, allocated, measured, reported, then recorded if `--log` is given. It can fail while loading, while writing `--out`, or while appending evidence. In the last case the allocation has already been produced and the error says that no evidence was recorded.
+### One run from start to finish
+
+```mermaid
+sequenceDiagram
+    actor U as Caller
+    participant C as cli.py
+    participant L as loader.py
+    participant A as allocator.py
+    participant M as metrics.py
+    participant E as evidence.py
+    participant F as Files
+    U->>C: allocate with inputs and optional outputs
+    alt bad option, missing input or one file used twice
+        C-->>U: usage error, exit 2
+    else options accepted
+        C->>L: load tasks, agents and policy
+        L->>F: read the three files
+        alt any file is invalid
+            L-->>C: error
+            C-->>U: one-line error, exit 1
+        else all valid
+            L-->>C: typed objects
+            C->>A: run_allocation
+            A-->>C: decisions and unassigned ids
+            C->>M: compute_metrics
+            M-->>C: ratios and label
+            alt --out given
+                C->>F: write the result file
+            else no --out
+                C-->>U: result JSON on stdout
+            end
+            opt --log given
+                C->>E: build and append the record
+                E->>F: one JSON line
+            end
+            C-->>U: summary on stderr, exit 0
+        end
+    end
+```
+
+A failed write ends the run with exit `1`. If `--out` cannot be written, no evidence is recorded. If the log cannot be written, the allocation has already been produced and the error says that no evidence was recorded. Nothing is retried.
+
+### States of a run
+
+```mermaid
+stateDiagram-v2
+    [*] --> Started
+    Started --> UsageError: bad option, missing input or shared file
+    Started --> Loaded: all three files valid
+    Started --> Failed: invalid input
+    Loaded --> Allocated: each task assigned or listed as unassigned
+    Allocated --> Measured: ratios and label
+    Measured --> Reported: stdout or --out
+    Measured --> Failed: --out not writable
+    Reported --> Recorded: --log given
+    Reported --> Failed: log not writable
+    Reported --> [*]: no --log, exit 0
+    Recorded --> [*]: exit 0
+    Failed --> [*]: exit 1
+    UsageError --> [*]: exit 2
+```
+
+Unassigned tasks are not a failure state: the run still exits `0` and lists them.
 
 ## Visual walkthrough
 
@@ -135,11 +207,9 @@ A run moves through these states: loaded, allocated, measured, reported, then re
 
 ### 5. Input guardrails
 
-![Three invalid inputs, each rejected with a one-line error and exit code 1](docs/demo/screenshots/05-input-guardrails.png)
+![Three invalid inputs rejected with exit code 1, and one file named for both outputs rejected with exit code 2](docs/demo/screenshots/05-input-guardrails.png)
 
-**In:** a duplicate agent id, `"respect_priority": "false"` as a string, and a capacity of 1.5. **Guarantee:** each stops the run with one line and exit `1`, and nothing is written.
-
-![Clip of the guardrails scene](docs/demo/gifs/03-input-guardrails.gif)
+**In:** a duplicate agent id, `"respect_priority": "false"` as a string, a capacity of 1.5, and `evidence.jsonl` named for both `--out` and `--log`. **Guarantee:** nothing is written and the existing log is unchanged. Bad input stops the run with one line and exit `1`; the shared file is a usage error, exit `2`.
 
 ### 6. What the fairness label means
 
@@ -177,7 +247,7 @@ python -m src allocate \
 
 This outputs an allocation map and fairness metrics to stdout, and a one-line summary to stderr.
 
-Exit codes: `0` for a completed run, including one that leaves tasks unassigned (a warning lists them); `1` for invalid input or a failed write; `2` for bad command-line arguments, including an input path that does not exist.
+Exit codes: `0` for a completed run, including one that leaves tasks unassigned (a warning lists them); `1` for invalid input or a failed write; `2` for bad command-line arguments, including an input path that does not exist, or `--out` or `--log` naming the same file as an input or as each other.
 
 ### Write output to a file
 
@@ -258,6 +328,7 @@ To run only the privacy, link and size check:
 python -m scripts.demo.verify
 ```
 
+It compares with `origin/main` unless `--base` names another revision, which must exist. Without `ffprobe` it skips the GIF and video metadata tags and does not say so.
 
 ## Allocation Algorithm
 
@@ -312,7 +383,10 @@ See `SPEC.md` for detailed requirements.
 - The built-in allocator always reads `balanced`, so `max_skew_ratio` does not change the label on CLI runs (see [Fairness Metrics](#fairness-metrics)).
 - The label can miss an idle agent that is owed one task, when no agent is owed more than one. The built-in allocator does not produce such a split.
 - Unknown keys are ignored, so a misspelled setting silently takes its default.
-- `--out` is not written atomically and will overwrite an existing file, including an input file.
+- `--out` is not written atomically and will overwrite an existing file that is not named elsewhere in the same run, such as an older log.
+- On a file system that ignores letter case, two new output files whose names differ only in case are not detected as one.
+- Unquoted YAML ids are read by YAML number rules, so `007` comes out as `7` and `1:30` as `90`. Quote them.
+- After an interrupted write, the next evidence record lands on the same line as the partial one and cannot be parsed.
 - `--log ""` (for example from an unset shell variable) records no evidence and gives no message.
 - The evidence log has no locking for concurrent writers, and does not record which allocator version ran.
 - Wait-time metrics (listed under Goals) and the `fair_share` strategy named in `SPEC.md` are not implemented.

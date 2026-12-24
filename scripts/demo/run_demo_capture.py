@@ -146,6 +146,14 @@ def build_scenes(box: Sandbox) -> List[dict]:
         ]
     if (box.root / "rejected.jsonl").exists():
         raise RuntimeError("a rejected run wrote an evidence record")
+    history = (box.root / "evidence.jsonl").read_bytes()
+    command, result = box.allocate(
+        "tasks.json", "agents.json", "policy.json",
+        "--out", "evidence.jsonl", "--log", "evidence.jsonl", expect=2,
+    )
+    if (box.root / "evidence.jsonl").read_bytes() != history:
+        raise RuntimeError("a rejected run changed the evidence log")
+    rejected.append(step(command, printed(result, "err") + "\n(exit code 2)", "err"))
 
     uneven = ran(*box.allocate("four_tasks.json", "uneven.json", "policy.json"))
     judged = printed(box.run(["judge.py"]))
@@ -194,9 +202,9 @@ def build_scenes(box: Sandbox) -> List[dict]:
         ),
         scene(
             "Input guardrails: reject before writing", ["load"], "1fr",
-            "A duplicate id, a quoted boolean and a fractional capacity each stop the "
-            "run with one line. No evidence file is created.",
-            panel("Three rejected inputs", *rejected),
+            "Three bad inputs, then one file named for both outputs. Every run stops "
+            "with an error, writes nothing, and leaves the existing log as it was.",
+            panel("Four rejected runs", *rejected),
         ),
         scene(
             "Fairness judged against the best achievable split", ["measure"], "1fr 1fr",

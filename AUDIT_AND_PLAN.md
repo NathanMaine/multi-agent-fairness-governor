@@ -1,7 +1,7 @@
 # Audit and Remediation Plan
 
 Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audit-remediation`.
-Status: all five selected P1 findings are fixed and verified (section 6). Follow-up changes are in sections 7 to 11; section 11 has the latest test count.
+Status: all five selected P1 findings are fixed and verified (section 6). Follow-up changes are in sections 7 to 11. A second pass, with the latest test count, is in sections 12 to 17.
 
 ## 1. Platform Intent and Definition of Good and Successful Completion
 
@@ -171,3 +171,100 @@ It found one regression in the metric: giving a zero-share agent a load of count
 Also from the review: the README's meaning of a 1.0 score was corrected (see D-13), the allocator tests now compare with exact shares, and the search is committed as `scripts/check_shares.py`.
 
 Tests: `TestEveryAgentOverItsShare`. Suite: 187 passed.
+
+## 12. Second Pass: Intent and Definition of Good and Successful Completion
+
+Audited commit: `00c89c1`. Changes are uncommitted on `docs/demo-showcase`. The record above (sections 1 to 11) is the first pass and is unchanged apart from the status line.
+
+The intent and criteria in section 1 still apply. Since then the demo capture pipeline under `scripts/demo/` was added, and runs can write an output file and an evidence log. This pass adds:
+
+| Dimension | Criterion |
+|---|---|
+| Core outcome | A run that exits 0 leaves its output and its evidence record readable, and its inputs as they were. |
+| Reliability | The evidence log only ever grows. No option of the same run can overwrite it. |
+| Boundaries | The leak gate (`python3 -m scripts.demo.verify`) reports "passed" only for the scope that was asked for, and catches a private address wherever it sits in a sentence. |
+| Operational verification | `python3 -m pytest tests/ -q`, `python3 -m scripts.check_shares` and the leak gate all pass. |
+
+## 13. Second Pass: Baseline Health (commit `00c89c1`, clean tree)
+
+Environment: Python 3.12.8, pytest 9.0.2, ruff 0.15.2, mypy 1.20.1, click 8.3.1, PyYAML 6.0.3. No CI and no tool config files.
+
+| Check | Command | Result |
+|---|---|---|
+| Tests | `python3 -m pytest tests/ -q` | 256 passed, 0 failed, 0 errors |
+| Lint | `ruff check src tests scripts` | 1 error, F401 unused `sys` in `src/cli.py:14` |
+| Types | `python3 -m mypy src` | 1 error (missing PyYAML stubs) |
+| Types, strict | `python3 -m mypy --strict src` | 4 errors in 2 files |
+| Types, scripts | `python3 -m mypy --explicit-package-bases scripts` | no issues in 5 files |
+| Leak gate | `python3 -m scripts.demo.verify` | passed, 11 of 11 media read by OCR |
+
+## 14. Second Pass: Prioritized Findings
+
+No P0. A fresh randomized check of 20,000 inputs (up to 10 agents, weights up to 10^18, capacity limits) found no agent outside floor or ceiling of its share and no allocator run scored above 1.0. Each P1 was reproduced before this table was written. Line numbers refer to commit `00c89c1`.
+
+| ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification Method |
+|---|---|---|---|---|---|---|---|
+| S-01 | P1 | COMPLETED: `tests/test_cli_shared_paths.py` | Data loss, silent failure | `src/cli.py:82-101` | No check that `--out` and `--log` differ from each other or from the inputs. With the same file for `--out` and `--log`, the whole evidence history is replaced and the run exits 0. `--out` naming an input replaces it; `--log` naming an input appends a record to it, so the next run cannot parse it. Raised from the collision half of F-08. | Reject before loading, as a usage error (exit 2). | CLI tests assert exit 2 and unchanged files. |
+| S-02 | P1 | COMPLETED: `tests/test_demo_leakscan_addresses.py` | Leak gate false negative | `scripts/demo/leakscan.py:31-33` | A private IPv4 address followed by a full stop, or preceded by one, is not reported. An upper-case IPv6 local address is not reported. | Exclude only a neighbouring digit or dotted digit; ignore case for IPv6. | Scanner tests with planted addresses. |
+| S-03 | P1 | COMPLETED: `tests/test_demo_verify_base.py` | Leak gate fails open | `scripts/demo/verify.py:166-170` | A mistyped or unfetched `--base` silently becomes `HEAD`. A repository with a committed leak outside `docs/` then reports "verification: passed", exit 0. | Fall back only for the default base; reject a named one that does not exist. | Gate test on a temporary repository. |
+| S-04 | P2 | DEFERRED | Data integrity | `src/loader.py:38`, `src/loader.py:60` | Unquoted YAML ids are rewritten by YAML 1.1 rules: `007` is output as `7`, `1:30` as `90`, `0x1A` as `26`. The output then names tasks that were not in the input. | Keep the source text of ids, or reject non-string YAML ids (D-14). | Loader tests per form. |
+| S-05 | P2 | DEFERRED | Silent failure | `src/evidence.py:69-70` | Same as F-12, rated higher now: after an interrupted write, the next successful run is glued to the partial line, so its record cannot be parsed. Exit 0. | Start on a new line when the log does not end with one. | Truncated-log test. |
+| S-06 | P2 | DEFERRED | Leak gate coverage | `scripts/demo/verify.py:75-76` | Without `ffprobe`, the GIF and MP4 metadata tag check is skipped and nothing says so. Identifiers and patterns are still searched in the file bytes. | List the files as not checked, or fail. | Test with `ffprobe` hidden. |
+| S-07 | P2 | DEFERRED | Leak gate false negative | `scripts/demo/leakscan.py:94-97` | A `.env` value followed by an inline comment is stored together with the comment, so the value alone is not found. The repository has no `.env` file today. | Parse quoting and comments. | Blocklist test. |
+| S-08 | P3 | DEFERRED | Robustness | `scripts/demo/leakscan.py:186`, `scripts/demo/verify.py:72` | A PNG with a few bytes after `IEND` crashes the gate with `struct.error`. It exits non-zero, so it fails closed. | Report it as an unreadable PNG. | Gate test. |
+| S-09 | P3 | DEFERRED | Contract validation | `src/loader.py:38`, `src/loader.py:45` | A key repeated inside one object keeps the last value: `"capacity": 0, "capacity": 5` gives 5. | Reject repeated keys. | Loader test. |
+| S-10 | P3 | DEFERRED | Repo hygiene | `.gitignore:1-8` | `.env*` and `.DS_Store` are not ignored. A `.DS_Store` under `docs/` also fails the leak gate. | Ignore both. | Review. |
+| S-11 | P3 | DEFERRED | Demo output | `scripts/demo/run_demo_capture.py:315-327` | Without `ffmpeg`, new screenshots are published beside the old GIFs and MP4. | Remove or flag the stale files. | Runner test. |
+
+## 15. Second Pass: Selected Remediation Batch
+
+S-01, S-02, S-03, in that order, each test-first. These are the only findings rated P1, so the batch was not padded.
+
+What changed:
+
+- **S-01:** `allocate` now exits 2, before reading or writing anything, when `--out` or `--log` names the same regular file as an input or as each other, including through another path or a hard link. Devices and pipes are not compared, so both can still go to the null device. 10 tests.
+- **S-02:** a private address next to a full stop, and an upper-case IPv6 local address, are reported. Longer dotted numbers still are not. 8 tests.
+- **S-03:** a named `--base` that does not exist exits 2. Only the default still falls back to `HEAD`. 4 tests.
+
+All 22 new tests failed on `00c89c1`, first in the working tree before each fix and again in a `git archive` export of that commit.
+
+## 16. Second Pass: Deferred Backlog and Open Product Decisions
+
+Backlog: S-04 to S-11. Still open from the first pass: F-07, F-08 (the output is still not written atomically), F-09, F-10, F-11, F-12 (see S-05), F-13 and F-14.
+
+Open decisions D-2, D-3, D-4, D-5, D-6, D-7, D-8, D-11, D-12 and D-13 are unchanged. New:
+
+| ID | Question | Current behavior and evidence | Recommendation |
+|---|---|---|---|
+| D-14 | Should an unquoted YAML id keep its source text? | Ids follow YAML 1.1 number rules before they become strings (S-04). Numeric ids are accepted on purpose (section 4). | Keep the source text. It changes the ids some existing inputs produce, so confirm first. |
+
+Documentation items for the demo and README pass (`README.md` and `docs/demo/` were not changed here):
+
+- `README.md:40` says 255 tests. Use the final count in section 17.
+- `README.md:315` says `--out` will overwrite an input file. After S-01 it cannot, though it still overwrites other existing files.
+- `README.md:180` should list an option naming the same file as another under exit `2`.
+- `README.md:255-259` can mention that a named `--base` must exist.
+- The verification screenshot, GIF and video show the old test count until they are recorded again.
+- `SPEC.md:89` still names a `fair_share` strategy (F-11).
+
+## 17. Second Pass: Final Health
+
+| Check | Baseline (`00c89c1`) | Final (working tree) |
+|---|---|---|
+| Tests | 256 passed, 0 failed | 278 passed, 0 failed |
+| `ruff check src tests scripts` | 1 F401 | 1 F401 (same, predates this pass) |
+| `mypy src` | 1 error (missing PyYAML stubs) | 1 error (same) |
+| `mypy --strict src` | 4 errors | 4 errors (same set) |
+| `mypy --explicit-package-bases scripts` | no issues | no issues |
+| `python3 -m scripts.check_shares` | not run at baseline | no violations |
+| `python3 -m scripts.demo.verify` | passed | passed |
+| README example vs live output | match | match |
+
+Tests ran on Python 3.12.8 and 3.8.2, 278 passed on each. Not verified in this pass: other Python versions (3.9 and 3.13 lack the dependencies here), Windows, concurrent evidence appends, and a new demo capture (`docs/demo/` is unchanged). A separate recheck then reran the suite (278 passed), confirmed that all 22 new tests fail on `00c89c1`, and read the three source diffs.
+
+Known limit of S-01: two files that do not exist yet and differ only in letter case are not detected on a case-insensitive file system. No existing data is lost in that case, but the new file is unreadable. `--out` can still replace an unrelated existing file, such as a log from an earlier run that this run does not name.
+
+## 18. Second Pass: Demo and README
+
+The documentation items in section 16 are done in `README.md`, except `SPEC.md:89` (F-11), which is still open. The demo was recorded again: the guardrail scene now includes one file named for both `--out` and `--log`, and the verification scene shows the current suite. This replaces the "docs/demo/ is unchanged" note in section 17. The suite (278 passed) was also run on Python 3.9 and 3.13 in throwaway environments.
+
