@@ -174,7 +174,7 @@ Tests: `TestEveryAgentOverItsShare`. Suite: 187 passed.
 
 ## 12. Second Pass: Intent and Definition of Good and Successful Completion
 
-Audited commit: `00c89c1`. Changes are uncommitted on `docs/demo-showcase`. The record above (sections 1 to 11) is the first pass and is unchanged apart from the status line.
+Audited commit: `00c89c1`. The changes were committed as `09d096e` and pushed to `main`. The record above (sections 1 to 11) is the first pass and is unchanged apart from the status line.
 
 The intent and criteria in section 1 still apply. Since then the demo capture pipeline under `scripts/demo/` was added, and runs can write an output file and an evidence log. This pass adds:
 
