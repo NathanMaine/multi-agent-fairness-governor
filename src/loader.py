@@ -39,6 +39,11 @@ if yaml is not None:
             super().__init__(stream)
             self._checked: Set[object] = set()
 
+        def construct_scalar(self, node: yaml.Node) -> str:
+            # SafeLoader reads a mapping with an "=" key as a scalar, which would
+            # hide that mapping's other keys from the check below.
+            return yaml.constructor.BaseConstructor.construct_scalar(self, node)
+
         def flatten_mapping(self, node: yaml.MappingNode) -> None:
             # Every mapping passes through here, merge sources included. Check it
             # once, before "<<" expansion adds keys that may legally be overridden.
@@ -46,11 +51,17 @@ if yaml is not None:
                 self._checked.add(node)
                 seen: Set[Tuple[str, str]] = set()
                 for key_node, _ in node.value:
-                    if not isinstance(key_node, yaml.ScalarNode):
-                        continue
+                    line = key_node.start_mark.line + 1
+                    # PyYAML rewrites "=" and "<<" keys later, so an explicit tag
+                    # could pass one key off as another.
+                    if (
+                        not isinstance(key_node, yaml.ScalarNode)
+                        or key_node.tag == "tag:yaml.org,2002:value"
+                        or (key_node.tag == "tag:yaml.org,2002:merge" and key_node.value != "<<")
+                    ):
+                        raise ValueError(f"unsupported key (line {line})")
                     key = (key_node.tag, key_node.value)
                     if key in seen:
-                        line = key_node.start_mark.line + 1
                         raise ValueError(f"repeated key {key_node.value!r} (line {line})")
                     seen.add(key)
             super().flatten_mapping(node)

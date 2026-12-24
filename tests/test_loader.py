@@ -283,3 +283,32 @@ class TestYamlStaysSafe:
     def test_python_tags_are_rejected(self, tmp_path):
         with pytest.raises(ValueError, match="Failed to parse YAML"):
             _load(tmp_path, load_tasks, "t.yaml", '- !!python/object/apply:os.getcwd []\n')
+
+
+class TestDisguisedKeys:
+    """YAML tags that PyYAML rewrites must not hide a repeated or unknown key."""
+
+    @pytest.mark.parametrize(
+        "loader, text",
+        [
+            (load_agents, "- agent_id: a\n  capacity: 0\n  !!value capacity: 9\n"),
+            (load_policy, "{respect_priority: true, !!value respect_priority: false}\n"),
+            (load_agents, "- {agent_id: a, capacity: 0, ? !!str {=: capacity} : 9}\n"),
+            (load_tasks, "- {task_id: t, priority: !!str {=: low, =: high, prioirty: x}}\n"),
+            (load_agents, "- {agent_id: a, !!merge capacty: {}}\n"),
+            (load_agents, "- {agent_id: a, <<: {capacity: 0}, !!merge x: {capacity: 9}}\n"),
+            (load_agents, "- {agent_id: a, ? !!merge {} : {capacity: 0}, ? !!merge {} : {capacity: 9}}\n"),
+        ],
+    )
+    def test_disguised_key_raises(self, tmp_path, loader, text):
+        with pytest.raises(ValueError, match="Failed to parse YAML"):
+            _load(tmp_path, loader, "input.yaml", text)
+
+    def test_merge_of_a_list_still_loads(self, tmp_path):
+        text = (
+            "- &one {agent_id: a, capacity: 1}\n"
+            "- &two {agent_id: b, weight: 3}\n"
+            "- {<<: [*one, *two], agent_id: c}\n"
+        )
+        agent = _load(tmp_path, load_agents, "a.yaml", text)[2]
+        assert (agent.agent_id, agent.weight, agent.capacity) == ("c", 3, 1)
