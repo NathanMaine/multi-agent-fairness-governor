@@ -37,12 +37,14 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] Raw, weight-adjusted and best-achievable skew ratios, with a fairness label
 - [x] Input validation with one-line error messages
 - [x] Evidence log with policy digest and unassigned count
-- [x] 278 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] 304 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
 - [ ] Continuous integration
 
 ## What's new
 
+- **Misspelled and repeated keys are rejected.** `"capacty": 0` used to leave an agent in rotation. It now stops the run.
+- **Unused spec-kit scaffolding removed.** Its shell scripts could run a git branch name as a command.
 - **Outputs cannot destroy inputs or history.** A run that names one file for `--out` and `--log`, or points either at an input, now stops with exit `2` before anything is read or written.
 - **A stricter privacy check.** It now finds private addresses next to a full stop or in capitals, and stops when a named `--base` revision does not exist.
 - **Fairer interleaving.** Agents are served by the Balinski-Young quota method, so a heavy agent no longer takes its whole block in one go.
@@ -58,14 +60,14 @@ Rejected runs in action, ending with the shared-file case:
 
 ### What changed in December 2026
 
-There have been three audit passes ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)). The first two led to fixes and three changes in how fairness works. The third found nothing serious and changed no behavior.
+There have been three audit passes and a follow-up ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)). The first two passes led to fixes and three changes in how fairness works. The third found nothing serious and changed no behavior. The follow-up added the key checks and removed the spec-kit files.
 
 **Behavior you may notice if you used an earlier version:**
 
 - The same input can be assigned to different agents when any `weight` is above 1. Earlier versions gave each agent its whole weight block in turn.
 - `fairness_label` is now judged against the best achievable split, so results labelled imbalanced before can read `balanced`.
 - Output has two new metrics, `weighted_skew_ratio` and `excess_skew_ratio`. Evidence records also gain `unassigned_count` and `policy_hash`.
-- Some input that used to run is now rejected: non-boolean `respect_priority` (including `0` and `1`), fractional `capacity`, boolean `weight` or `capacity`, `NaN` as `max_skew_ratio`, blank, null or duplicate ids, and bare YAML `yes`, `no`, `on` or `off` as an id.
+- Some input that used to run is now rejected: non-boolean `respect_priority` (including `0` and `1`), fractional `capacity`, boolean `weight` or `capacity`, `NaN` as `max_skew_ratio`, blank, null or duplicate ids, bare YAML `yes`, `no`, `on` or `off` as an id, and unknown or repeated keys.
 - With `--log`, standard output is now clean JSON; the confirmation message goes to standard error.
 - `--out` and `--log` can no longer name an input file or each other.
 
@@ -366,6 +368,14 @@ Every rounding counts as equally good, which is lenient when many shares are bel
 
 All inputs are JSON files. YAML is also supported if PyYAML is installed.
 
+Each file accepts only these keys, each at most once:
+
+| File | Keys |
+|---|---|
+| Tasks | `task_id`, `priority`, `group`, `tenant_id` (the last two are reserved and not used) |
+| Agents | `agent_id`, `weight`, `capacity` |
+| Policy | `strategy`, `respect_priority`, `max_skew_ratio` |
+
 Task and agent ids must be non-blank and unique. `weight` and `capacity` must be whole numbers (omit `capacity` for no limit), and `respect_priority` must be `true` or `false`. Invalid input stops the run with a one-line error before anything is written.
 
 See the `fixtures/` directory for example files:
@@ -382,7 +392,6 @@ See `SPEC.md` for detailed requirements.
 
 - The built-in allocator always reads `balanced`, so `max_skew_ratio` does not change the label on CLI runs (see [Fairness Metrics](#fairness-metrics)).
 - The label can miss an idle agent that is owed one task, when no agent is owed more than one. The built-in allocator does not produce such a split.
-- Unknown keys are ignored, so a misspelled setting silently takes its default.
 - `--out` is not written atomically and will overwrite an existing file that is not named elsewhere in the same run, such as an older log.
 - On a file system that ignores letter case, two new output files whose names differ only in case are not detected as one.
 - Unquoted YAML ids are read by YAML number rules, so `007` comes out as `7` and `1:30` as `90`. Quote them.
