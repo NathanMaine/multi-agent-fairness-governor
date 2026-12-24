@@ -1,7 +1,7 @@
 # Audit and Remediation Plan
 
 Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audit-remediation`.
-Status: all five selected P1 findings are fixed and verified (section 6). Follow-up changes are in sections 7 to 11. A second pass, with the latest test count, is in sections 12 to 17.
+Status: all five selected P1 findings are fixed and verified (section 6). Follow-up changes are in sections 7 to 11. A second pass, with the latest test count, is in sections 12 to 17. A third pass, which found no P0 or P1, is in sections 19 to 24.
 
 ## 1. Platform Intent and Definition of Good and Successful Completion
 
@@ -267,4 +267,77 @@ Known limit of S-01: two files that do not exist yet and differ only in letter c
 ## 18. Second Pass: Demo and README
 
 The documentation items in section 16 are done in `README.md`, except `SPEC.md:89` (F-11), which is still open. The demo was recorded again: the guardrail scene now includes one file named for both `--out` and `--log`, and the verification scene shows the current suite. This replaces the "docs/demo/ is unchanged" note in section 17. The suite (278 passed) was also run on Python 3.9 and 3.13 in throwaway environments.
+
+
+## 19. Third Pass: Intent and Definition of Good and Successful Completion
+
+Audited commit: `da1fe53` (`main` and `docs/demo-showcase`, clean tree). The intent and criteria in sections 1 and 12 apply unchanged. No P0 or P1 was found, so no code or test changed. The audit itself edited only this file; `README.md` was updated afterwards (section 25).
+
+## 20. Third Pass: Baseline Health (commit `da1fe53`)
+
+Environment: Python 3.12.8, pytest 9.0.2, ruff 0.15.2, mypy 1.20.1, click 8.3.1, PyYAML 6.0.3. No CI and no tool config files. Commands ran with `CI=1`; caches and pytest's temporary folder were kept outside the repository.
+
+| Check | Command | Result |
+|---|---|---|
+| Tests | `python3 -m pytest tests/ -q` | 278 passed, 0 failed, 0 errors |
+| Lint | `ruff check src tests scripts` | 1 error, F401 unused `sys` in `src/cli.py:15` |
+| Types | `python3 -m mypy src` | 1 error (missing PyYAML stubs) |
+| Types, strict | `python3 -m mypy --strict src` | 4 errors in 2 files |
+| Types, scripts | `python3 -m mypy --explicit-package-bases scripts` | no issues in 5 files |
+| Share search | `python3 -m scripts.check_shares` | no violations (606,942 and 127,121 prefixes, 70,326 splits) |
+| Leak gate | `python3 -m scripts.demo.verify` | passed, 18 files, 11 of 11 media read by OCR |
+| README example | compared with live CLI output | match |
+
+## 21. Third Pass: Findings
+
+No P0 and no P1. Line numbers refer to commit `da1fe53`.
+
+| ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification Method |
+|---|---|---|---|---|---|---|---|
+| T-01 | P3 | DEFERRED | Robustness | `src/loader.py:24` | A JSON input saved with a UTF-8 byte order mark is rejected (`Unexpected UTF-8 BOM`), while a YAML input with one loads. The error is one clear line and nothing is written. | Read inputs as `utf-8-sig`. | Loader test with a marked file. |
+| T-02 | P3 | DEFERRED | Failure semantics | `src/cli.py:111` | When the reader of stdout closes early (a 20,000-task run piped to `head -1`), the run exits 1 with no message and, with `--log`, records no evidence. | Say which artifact failed. Whether evidence should still be written is a product choice. | Subprocess test with a closed pipe. |
+
+Checked and not raised:
+
+- **Allocator rule.** 20,000 random inputs (up to 7 agents and 45 tasks, with and without capacities) gave exactly the same assignment order as a direct implementation of the rule as `README.md` words it.
+- **Input boundary.** 6,000 CLI runs with random and mutated JSON inputs raised no unhandled exception.
+- **Size.** 100,000 tasks over 10,000 capped agents took about 1.2 s to allocate and 0.03 s to measure.
+- **Second pass fixes (S-01 to S-03).** Reading `_same_file` (`src/cli.py:31`), the address patterns and the `--base` handling found no defect beyond the limits already recorded in section 17.
+- **S-04.** A zero-padded series shows it sharply: unquoted YAML ids `008` and `010` come out as `"008"` and `"8"`. This is the same defect and the same open decision (D-14), so its rating is unchanged.
+
+The probes behind the first three points were throwaway scripts and are not in the repository.
+
+## 22. Third Pass: Selected Remediation Batch
+
+Empty. Nothing was rated P0 or P1, and no deferred item has new evidence that would raise it. No tests were added.
+
+## 23. Third Pass: Deferred Backlog and Open Product Decisions
+
+Backlog: T-01, T-02, S-04 to S-11, F-07 to F-14 (F-08 now covers only the non-atomic write).
+
+Open decisions D-2, D-3, D-4, D-5, D-6, D-7, D-8, D-11, D-12, D-13 and D-14 are unchanged. No new ones.
+
+Documentation items for the demo and README pass (`README.md` and `docs/demo/` were not changed here):
+
+- `README.md:61` says two audit passes. There are now three, and the third changed no behavior.
+- `README.md` "Known limitations" could list T-01 and T-02.
+- `SPEC.md:89` still names a `fair_share` strategy (F-11).
+
+## 24. Third Pass: Final Health
+
+| Check | Baseline (`da1fe53`) | Final (working tree) |
+|---|---|---|
+| Tests | 278 passed, 0 failed | 278 passed, 0 failed |
+| `ruff check src tests scripts` | 1 F401 | 1 F401 (same) |
+| `mypy src` | 1 error | 1 error (same) |
+| `mypy --strict src` | 4 errors | 4 errors (same set) |
+| `mypy --explicit-package-bases scripts` | no issues | no issues |
+| `python3 -m scripts.check_shares` | no violations | no violations |
+| `python3 -m scripts.demo.verify` | passed, 18 files | passed, 19 files (this file is now in scope) |
+
+Not verified in this pass: Python versions other than 3.12.8, click versions other than 8.3.1, Windows, Linux, concurrent evidence appends, and a new demo capture (run afterwards, section 25).
+
+## 25. Third Pass: Demo and README
+
+The `README.md` items in section 23 are done: the audit count, T-01 and T-02. `SPEC.md:89` (F-11) is still open. The demo capture was run again in a throwaway clone. Screenshots 01 to 06 were byte-identical to the ones in the repository and 07 differed only in the test run time, so the media in `docs/demo/` was left as it was.
 

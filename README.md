@@ -58,7 +58,7 @@ Rejected runs in action, ending with the shared-file case:
 
 ### What changed in December 2026
 
-Two audit passes ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)) led to fixes and three changes in how fairness works.
+There have been three audit passes ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)). The first two led to fixes and three changes in how fairness works. The third found nothing serious and changed no behavior.
 
 **Behavior you may notice if you used an earlier version:**
 
@@ -166,7 +166,7 @@ stateDiagram-v2
     Loaded --> Allocated: each task assigned or listed as unassigned
     Allocated --> Measured: ratios and label
     Measured --> Reported: stdout or --out
-    Measured --> Failed: --out not writable
+    Measured --> Failed: output not writable
     Reported --> Recorded: --log given
     Reported --> Failed: log not writable
     Reported --> [*]: no --log, exit 0
@@ -387,6 +387,8 @@ See `SPEC.md` for detailed requirements.
 - On a file system that ignores letter case, two new output files whose names differ only in case are not detected as one.
 - Unquoted YAML ids are read by YAML number rules, so `007` comes out as `7` and `1:30` as `90`. Quote them.
 - After an interrupted write, the next evidence record lands on the same line as the partial one and cannot be parsed.
+- A JSON input saved with a UTF-8 byte order mark is rejected. Save it without one.
+- If whatever reads standard output stops early, for example `head` on a large result, the run exits `1` with no message and records no evidence.
 - `--log ""` (for example from an unset shell variable) records no evidence and gives no message.
 - The evidence log has no locking for concurrent writers, and does not record which allocator version ran.
 - Wait-time metrics (listed under Goals) and the `fair_share` strategy named in `SPEC.md` are not implemented.
