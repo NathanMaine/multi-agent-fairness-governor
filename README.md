@@ -3,8 +3,8 @@
 A small command-line tool that hands a batch of tasks to a set of worker agents and shows how fair the result is. You give it tasks with priorities, agents with weights and optional capacity limits, and a policy. A successful run exits `0` and delivers:
 
 - an allocation map saying which agent got which task, plus any task that did not fit,
-- fairness metrics and a label judged against the best split that was achievable,
-- optionally, one appended evidence record with a digest of the policy used.
+- fairness metrics, what each agent was due and received, and a label that says when work was left undone or a limit bent the weights,
+- optionally, one appended evidence record that describes the whole run.
 
 This is a personal R&D prototype, not a production scheduling or orchestration system.
 
@@ -13,6 +13,8 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
 [Download the full-resolution video (MP4)](docs/demo/videos/01-hero-walkthrough.mp4?raw=true) | [Run the demo yourself](#one-command-demo)
 
 Every command in the demo was run on synthetic data, and what it printed is shown in full. For display only: each allocation entry and the per-agent counts are put on one line, evidence timestamps are pinned to a fixed date, colour codes are removed, the temporary folder appears as `/workspace`, `python` stands for the interpreter that ran the capture, and the exit code is added after rejected runs. The checks in the last scene run from the repository root.
+
+The screenshots and video were recorded before the output gained `run_digest` and `agents`, and before the label could read `incomplete` or `constrained`.
 
 ## Goals
 
@@ -35,14 +37,18 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] CLI: tasks, agents and policy in, allocation and fairness metrics out
 - [x] Interleaved weighted allocation with priority ordering and capacity limits
 - [x] Raw, weight-adjusted and best-achievable skew ratios, with a fairness label
+- [x] A row per agent showing its share, what it got and whether it was full
 - [x] Input validation with one-line error messages
-- [x] Evidence log with policy digest and unassigned count
-- [x] 309 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] Evidence log that records each run in full
+- [x] 328 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
 - [ ] Continuous integration
 
 ## What's new
 
+- **The label can now flag a command-line run.** It reads `incomplete` when tasks are left over and `constrained` when a capacity limit bent the weights. It used to read `balanced` every time.
+- **Each run explains itself.** Output lists every agent's share by weight, what it got and whether it was full, and standard error names the agents when the label is not `balanced`.
+- **Evidence that stands on its own.** A log line holds the settings, tasks, agents and assignments, with a digest that also appears in the output.
 - **Misspelled and repeated keys are rejected.** `"capacty": 0` used to leave an agent in rotation. It now stops the run.
 - **Unused spec-kit scaffolding removed.** Its shell scripts could run a git branch name as a command.
 - **Outputs cannot destroy inputs or history.** A run that names one file for `--out` and `--log`, or points either at an input, now stops with exit `2` before anything is read or written.
@@ -65,7 +71,8 @@ There have been three audit passes and a follow-up ([`AUDIT_AND_PLAN.md`](AUDIT_
 **Behavior you may notice if you used an earlier version:**
 
 - The same input can be assigned to different agents when any `weight` is above 1. Earlier versions gave each agent its whole weight block in turn.
-- `fairness_label` is now judged against the best achievable split, so results labelled imbalanced before can read `balanced`.
+- `fairness_label` is judged against the best achievable split, so results labelled imbalanced before can read `balanced`. It can also read `incomplete` or `constrained`, so code that expects three values needs updating.
+- Output has `run_digest` and `metrics.agents`, and evidence lines are much longer (`schema_version` 2).
 - Output has two new metrics, `weighted_skew_ratio` and `excess_skew_ratio`. Evidence records also gain `unassigned_count` and `policy_hash`.
 - Some input that used to run is now rejected: non-boolean `respect_priority` (including `0` and `1`), fractional `capacity`, boolean `weight` or `capacity`, `NaN` as `max_skew_ratio`, blank, null or duplicate ids, bare YAML `yes`, `no`, `on` or `off` as an id, and unknown or repeated keys.
 - With `--log`, standard output is now clean JSON; the confirmation message goes to standard error.
@@ -112,8 +119,8 @@ flowchart TD
 | `cli.py` | Command-line options | Rejects a file used twice, runs the four stages in order and turns failures into errors | Exit code, stdout, stderr |
 | `loader.py` and `models.py` | The three files | Parses, type-checks and rejects blank or repeated ids | Typed tasks, agents and policy |
 | `allocator.py` | Those objects | Orders tasks by priority, then picks an agent for each | Decisions and unassigned task ids |
-| `metrics.py` | Decisions and agents | Counts tasks, computes three skew ratios and a label | Metrics |
-| `evidence.py` | Policy and metrics | Builds a record with a policy digest and appends it | One JSON line |
+| `metrics.py` | Decisions and agents | Counts tasks, computes three skew ratios, a row per agent and a label | Metrics |
+| `evidence.py` | Policy, inputs, decisions and metrics | Digests the run, builds a record of it and appends it | Run digest, one JSON line |
 
 ### One run from start to finish
 
@@ -140,7 +147,8 @@ sequenceDiagram
             C->>A: run_allocation
             A-->>C: decisions and unassigned ids
             C->>M: compute_metrics
-            M-->>C: ratios and label
+            M-->>C: ratios, agent rows and label
+            C->>E: run_digest
             alt --out given
                 C->>F: write the result file
             else no --out
@@ -271,12 +279,22 @@ python -m src allocate \
   --log evidence.jsonl
 ```
 
-Each run appends a single JSONL line containing the timestamp, policy identifier (`policy_id`, the strategy name), a SHA-256 digest of all policy settings (`policy_hash`), task and agent counts, the number of tasks left unassigned (`unassigned_count`), raw, weighted, and excess skew ratios, and fairness label. The label comes from `excess_skew_ratio`; in older records without that field it came from `weighted_skew_ratio`, or from `skew_ratio` if that is absent too. Read `fairness_label` together with `unassigned_count`: the label describes only the tasks that were assigned.
+Each run appends a single JSONL line. It contains:
+
+- `timestamp`, `policy_id` (the strategy name) and `policy_hash` (a SHA-256 digest of all policy settings),
+- `task_count`, `agent_count`, `unassigned_count`, the three skew ratios and `fairness_label`,
+- `schema_version` (2), `allocator_version` and `run_digest`,
+- `policy`, `tasks` (`[task_id, priority]`), `agents` (the rows shown in the output) and `assignments` (`[task_id, agent_id]`).
+
+A line describes its run without the input files, so task and agent ids are written to the log and a line grows with the batch. Lines without `schema_version` come from earlier versions; their label came from `excess_skew_ratio`, or from a skew ratio in still older ones.
+
+`run_digest` is a SHA-256 of the allocator version, policy, tasks, agents and assignments. It holds no time or random value, and it matches a saved allocation to its log line. It does not protect the log: someone who edits a line can recompute it.
 
 ### Example output
 
 ```json
 {
+  "run_digest": "sha256:8cbac7927bcc58cc6567ec260be160e6eaa74b2b7bcb4beb22897e45dd0dafdd",
   "allocation": [
     { "task_id": "t2", "agent_id": "agent-b" },
     { "task_id": "t5", "agent_id": "agent-a" },
@@ -296,7 +314,12 @@ Each run appends a single JSONL line containing the timestamp, policy identifier
     "skew_ratio": 3.0,
     "weighted_skew_ratio": 2.0,
     "excess_skew_ratio": 1.0,
-    "fairness_label": "balanced"
+    "fairness_label": "balanced",
+    "agents": [
+      { "agent_id": "agent-a", "weight": 1, "capacity": null, "weight_share": 1.5, "assigned": 2, "at_capacity": false, "result": "on_share" },
+      { "agent_id": "agent-b", "weight": 2, "capacity": null, "weight_share": 3.0, "assigned": 3, "at_capacity": false, "result": "on_share" },
+      { "agent_id": "agent-c", "weight": 1, "capacity": null, "weight_share": 1.5, "assigned": 1, "at_capacity": false, "result": "on_share" }
+    ]
   }
 }
 ```
@@ -351,10 +374,14 @@ The allocator is **deterministic**: given the same inputs, it always produces th
 - `skew_ratio` -- `max_tasks / max(1, min_tasks)`, on raw counts
 - `weighted_skew_ratio` -- `max(count / weight) / max(min(count / weight), 1 / max_weight)`; equals `skew_ratio` when all weights are equal
 - `excess_skew_ratio` -- how far the split is from the best achievable one; 1.0 is best
-- `fairness_label`, derived from `excess_skew_ratio`:
-  - `balanced` -- <= 1.5
-  - `mild_imbalance` -- > 1.5 and <= max_skew_ratio (from policy)
-  - `strong_imbalance` -- > max_skew_ratio
+- `agents` -- one row per agent: `weight`, `capacity`, `weight_share` (its share of the assigned tasks by weight, ignoring capacity), `assigned`, `at_capacity` and `result`
+- `result` -- `on_share` (the share rounded down or up), `above_share`, `capped` (below its share and full) or `below_share` (below its share with room left, which only other code can produce)
+- `fairness_label` -- the first of these that applies:
+  - `strong_imbalance` -- `excess_skew_ratio` > 1.5 and > `max_skew_ratio` (from policy)
+  - `mild_imbalance` -- `excess_skew_ratio` > 1.5 and <= `max_skew_ratio`
+  - `incomplete` -- at least one task is unassigned
+  - `constrained` -- an agent is off its share by weight and some agent's capacity is below its share
+  - `balanced` -- none of the above
 
 **Best achievable split.** Each agent's fair share is its weighted portion of the assigned tasks, with anything above an agent's `capacity` redistributed to the others. Tasks cannot be divided, so holding that share rounded up or down is on target. `excess_skew_ratio` gives every on-target agent a load of 1, gives any other agent its count divided by the nearest target (an agent with no share at all scores its count plus one), and takes highest over lowest. The lowest is never counted above 1 and is floored like the weighted ratio. When all shares are whole numbers, no capacity binds and at least one task is assigned, it equals `weighted_skew_ratio`.
 
@@ -362,7 +389,7 @@ A split with every agent on target scores 1.0. The reverse has one exception, ca
 
 Every rounding counts as equally good, which is lenient when many shares are below one task: 100 idle agents of weight 1000 beside 100 agents of weight 1 that take all 100 tasks still score 1.0, with a weighted skew of 1000. The ratio is also not a validator for capacity limits or agent ids.
 
-**What this means for this CLI.** The built-in allocator keeps every agent within rounding of its share, so its runs report `balanced` and `max_skew_ratio` does not change their label. The label flags unfair allocations from other sources passed to `compute_metrics`. To see how uneven a batch is regardless of what was achievable, read `skew_ratio` and `weighted_skew_ratio`: weights 1 and 10 with 4 tasks give a weighted skew of 4 and the label `balanced`.
+**What this means for this CLI.** The built-in allocator keeps every agent within rounding of the best achievable split, so its runs never read `mild_imbalance` or `strong_imbalance`, and `max_skew_ratio` does not change their label. Those two flag allocations from other sources passed to `compute_metrics`. Command-line runs read `balanced`, `incomplete` or `constrained`. `constrained` is not a failure: it also appears when you cap an agent on purpose. Rounding is never flagged, so weights 1 and 10 with 4 tasks give a weighted skew of 4 and the label `balanced`.
 
 ## Input Formats
 
@@ -390,7 +417,9 @@ See `SPEC.md` for detailed requirements.
 
 ## Known limitations
 
-- The built-in allocator always reads `balanced`, so `max_skew_ratio` does not change the label on CLI runs (see [Fairness Metrics](#fairness-metrics)).
+- `max_skew_ratio` does not change the label on CLI runs (see [Fairness Metrics](#fairness-metrics)).
+- Each run stands alone. Nothing is carried over, so repeated one-task runs go to the same agent.
+- Evidence lines hold every task id and grow with the batch.
 - The label can miss an idle agent that is owed one task, when no agent is owed more than one. The built-in allocator does not produce such a split.
 - `--out` is not written atomically and will overwrite an existing file that is not named elsewhere in the same run, such as an older log.
 - On a file system that ignores letter case, two new output files whose names differ only in case are not detected as one.
@@ -399,7 +428,7 @@ See `SPEC.md` for detailed requirements.
 - A JSON input saved with a UTF-8 byte order mark is rejected. Save it without one.
 - If whatever reads standard output stops early, for example `head` on a large result, the run exits `1` with no message and records no evidence.
 - `--log ""` (for example from an unset shell variable) records no evidence and gives no message.
-- The evidence log has no locking for concurrent writers, and does not record which allocator version ran.
+- The evidence log has no locking for concurrent writers.
 - Wait-time metrics (listed under Goals) and the `fair_share` strategy named in `SPEC.md` are not implemented.
 
 Open decisions and the rest of the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md).

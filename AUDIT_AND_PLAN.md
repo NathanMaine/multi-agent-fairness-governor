@@ -353,3 +353,14 @@ Both changes were approved by the owner after a read-only readiness audit at `29
 Tests: 278 before, 304 after, on Python 3.12.8 and 3.8.2.
 
 Not done: the media in `docs/demo/` was recorded at 278 tests and was not captured again.
+
+## 27. Follow-up: Explain Each Run
+
+Approved by the owner after a second readiness audit at `1779037`, whose report is not tracked in this repository. Design: `docs/superpowers/specs/2026-12-26-explain-each-run-design.md`.
+
+- **The label can flag a CLI run (D-12, and part of D-2).** It reads `incomplete` when a task is unassigned and `constrained` when a capacity limit bent the weights. `max_skew_ratio` still has no effect on CLI runs.
+- **Runs explain themselves.** Output gained `run_digest` and a row per agent. Standard error names the agents when the label is not `balanced`.
+- **Evidence schema 2.** A line holds the settings, tasks, agents and assignments, so it describes its run without the input files. Task ids are now written to the log and lines grow with the batch.
+- **Output tests.** `tests/test_cli_output.py` compares printed and recorded values, after eight deliberate faults in the CLI left the earlier suite green.
+
+Still open: nothing is carried between runs, there is no command that checks a logged run, and the media in `docs/demo/` shows the earlier output.

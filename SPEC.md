@@ -123,6 +123,8 @@ or a structure keyed by agents:
 }
 ```
 
+The output also carries `run_digest`, a SHA-256 of the allocator version, policy, tasks, agents and assignments.
+
 ### 3.5 Metrics & Fairness Summary (Output)
 
 The governor should compute simple metrics such as:
@@ -134,11 +136,15 @@ The governor should compute simple metrics such as:
 - `weighted_skew_ratio`: `max(count / weight) / max(min(count / weight), 1 / max_weight)` (load per unit of weight)
 - `excess_skew_ratio`: distance from the best achievable split, where each agent's weighted share (within `capacity`) rounded up or down is on target (fairness indicator; 1.0 is best)
 
-Based on these, the tool derives a fairness label, e.g.:
+- `agents`: one row per agent with `agent_id`, `weight`, `capacity`, `weight_share` (share of the assigned tasks by weight, ignoring capacity), `assigned`, `at_capacity` and `result` (`on_share`, `above_share`, `capped` or `below_share`)
 
-- `balanced` (excess_skew_ratio <= 1.5)
+Based on these, the tool derives a fairness label. The first that applies wins:
+
+- `strong_imbalance` (excess_skew_ratio > 1.5 and > `max_skew_ratio`)
 - `mild_imbalance` (excess_skew_ratio > 1.5 and <= `max_skew_ratio`)
-- `strong_imbalance` (excess_skew_ratio > `max_skew_ratio`)
+- `incomplete` (at least one task is unassigned)
+- `constrained` (an agent is outside its share by weight, rounded down or up, and some agent's capacity is below its share)
+- `balanced` (none of the above)
 
 The summary can be returned as JSON and/or a short human-readable paragraph.
 
@@ -156,11 +162,17 @@ Each allocation run appends an entry to an evidence log in JSONL or CSV, e.g.:
 - `weighted_skew_ratio`
 - `excess_skew_ratio`
 - `fairness_label`
+- `schema_version` (2; lines without it are version 1)
+- `allocator_version` and `run_digest`
+- `policy`: all settings, with a non-finite `max_skew_ratio` written as a string
+- `agents`: the rows from 3.5
+- `tasks`: `[task_id, priority]` pairs in file order
+- `assignments`: `[task_id, agent_id]` pairs in assignment order
 
-Example JSONL:
+Example JSONL (`policy`, `agents`, `tasks` and `assignments` are left out here):
 
 ```json
-{"timestamp":"2025-01-05T12:01:00Z","policy_id":"weighted-rr-v1","task_count":20,"agent_count":3,"skew_ratio":1.33,"weighted_skew_ratio":1.33,"excess_skew_ratio":1.0,"fairness_label":"balanced","unassigned_count":0,"policy_hash":"sha256:..."}
+{"timestamp":"2025-01-05T12:01:00Z","policy_id":"weighted-rr-v1","task_count":20,"agent_count":3,"skew_ratio":1.33,"weighted_skew_ratio":1.33,"excess_skew_ratio":1.0,"fairness_label":"balanced","unassigned_count":0,"policy_hash":"sha256:...","schema_version":2,"allocator_version":1,"run_digest":"sha256:..."}
 ```
 
 ---
@@ -211,7 +223,7 @@ Policy behavior and constraints should be documented in code comments and/or the
 This prototype is considered “working” when:
 
 - A user can run a command or call an endpoint with a tasks file, an agents file, and a policy configuration file.
-- The tool returns an allocation map, basic metrics (`task_count_per_agent`, `skew_ratio`, `weighted_skew_ratio`, `excess_skew_ratio`), and a fairness label (`balanced`, `mild_imbalance`, or `strong_imbalance`).
+- The tool returns an allocation map, basic metrics (`task_count_per_agent`, `skew_ratio`, `weighted_skew_ratio`, `excess_skew_ratio`), and a fairness label (`balanced`, `constrained`, `incomplete`, `mild_imbalance`, or `strong_imbalance`).
 - An evidence log entry is appended for each run with timestamp, policy identifier, task and agent counts, and fairness label.
 - There are basic run instructions in `README.md`.
 

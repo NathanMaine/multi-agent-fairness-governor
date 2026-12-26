@@ -1,6 +1,6 @@
 # Design: explain each run
 
-Status: proposed, awaiting approval. No code written yet. Size: a small change.
+Status: approved and implemented. Size: a small change.
 
 ## Why
 
