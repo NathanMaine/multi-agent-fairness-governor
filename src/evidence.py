@@ -2,7 +2,9 @@
 
 Each run appends a single JSONL line to the evidence log file containing
 the timestamp, policy identifier and hash, counts (including unassigned
-tasks), raw, weighted, and excess skew ratios, and fairness label.
+tasks), raw, weighted, and excess skew ratios, and fairness label. Since
+schema version 2 it also holds the settings, the tasks, a row per agent, every
+assignment and a digest of the run, so one line describes the run on its own.
 """
 
 import hashlib
@@ -11,11 +13,12 @@ import math
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List
+from typing import List, Sequence
 
 from src.models import Agent, AllocationDecision, AllocationMetrics, EvidenceEntry, PolicyConfig, Task
 
 ALLOCATOR_VERSION = 1  # Raise when the same inputs can be assigned differently.
+SCHEMA_VERSION = 2  # Lines without this field are version 1.
 
 
 def policy_record(policy: PolicyConfig) -> dict:
@@ -58,6 +61,9 @@ def build_evidence_entry(
     task_count: int,
     agent_count: int,
     metrics: AllocationMetrics,
+    run_digest: str = "",
+    tasks: Sequence[Task] = (),
+    decisions: Sequence[AllocationDecision] = (),
 ) -> EvidenceEntry:
     """Create an evidence entry from the current run's data.
 
@@ -76,6 +82,11 @@ def build_evidence_entry(
         policy_hash=_hash_policy(policy),
         weighted_skew_ratio=metrics.weighted_skew_ratio,
         excess_skew_ratio=metrics.excess_skew_ratio,
+        run_digest=run_digest,
+        policy=policy_record(policy),
+        agents=[asdict(row) for row in metrics.agents],
+        tasks=[[t.task_id, t.priority] for t in tasks],
+        assignments=[[d.task_id, d.agent_id] for d in decisions],
     )
 
 
@@ -98,6 +109,13 @@ def append_evidence(entry: EvidenceEntry, log_path: str) -> None:
         "fairness_label": entry.fairness_label,
         "unassigned_count": entry.unassigned_count,
         "policy_hash": entry.policy_hash,
+        "schema_version": SCHEMA_VERSION,
+        "allocator_version": ALLOCATOR_VERSION,
+        "run_digest": entry.run_digest,
+        "policy": entry.policy,
+        "agents": entry.agents,
+        "tasks": entry.tasks,
+        "assignments": entry.assignments,
     }
     with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")

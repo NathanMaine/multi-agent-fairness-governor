@@ -153,6 +153,21 @@ def test_evidence_record_matches_the_run(tmp_path):
         "fairness_label": "balanced",
         "unassigned_count": 0,
         "policy_hash": "sha256:" + hashlib.sha256(settings).hexdigest(),
+        "schema_version": 2,
+        "allocator_version": 1,
+        "run_digest": DIGEST,
+        "policy": {
+            "strategy": "weighted_round_robin", "respect_priority": True, "max_skew_ratio": 2.0,
+        },
+        "agents": ROWS,
+        "tasks": [
+            ["t1", "normal"], ["t2", "high"], ["t3", "normal"],
+            ["t4", "low"], ["t5", "high"], ["t6", "normal"],
+        ],
+        "assignments": [
+            ["t2", "agent-b"], ["t5", "agent-a"], ["t1", "agent-b"],
+            ["t3", "agent-c"], ["t6", "agent-b"], ["t4", "agent-a"],
+        ],
     }
 
 
@@ -219,3 +234,43 @@ def test_identical_inputs_print_identical_output():
     first = run_module("allocate", *WEIGHTED)
     second = run_module("allocate", *WEIGHTED)
     assert first.stdout == second.stdout
+
+
+def _refuse(constant):
+    raise AssertionError("not valid JSON: " + constant)
+
+
+def test_infinite_skew_limit_still_gives_a_valid_line(tmp_path):
+    policy = tmp_path / "policy.json"
+    policy.write_text('{"max_skew_ratio": "inf"}', encoding="utf-8")
+    log = tmp_path / "evidence.jsonl"
+    proc = run_module(
+        "allocate",
+        "--tasks", "fixtures/tasks.json",
+        "--agents", "fixtures/agents.json",
+        "--policy", str(policy),
+        "--log", str(log),
+    )
+    assert proc.returncode == 0, proc.stderr
+    record = json.loads(log.read_text(encoding="utf-8"), parse_constant=_refuse)
+    assert record["policy"]["max_skew_ratio"] == "inf"
+
+
+def test_saved_allocation_matches_its_log_line(tmp_path):
+    out, log = tmp_path / "allocation.json", tmp_path / "evidence.jsonl"
+    proc = run_module("allocate", *WEIGHTED, "--out", str(out), "--log", str(log))
+    assert proc.returncode == 0, proc.stderr
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    record = json.loads(log.read_text(encoding="utf-8"))
+    assert saved["run_digest"] == record["run_digest"] == DIGEST
+
+
+def test_version_1_lines_are_left_as_they_are(tmp_path):
+    log = tmp_path / "evidence.jsonl"
+    old = '{"timestamp": "2026-01-01T00:00:00+00:00", "fairness_label": "balanced"}\n'
+    log.write_text(old, encoding="utf-8")
+    proc = run_module("allocate", *WEIGHTED, "--log", str(log))
+    assert proc.returncode == 0, proc.stderr
+    lines = log.read_text(encoding="utf-8").splitlines(True)
+    assert lines[0] == old
+    assert json.loads(lines[1])["schema_version"] == 2

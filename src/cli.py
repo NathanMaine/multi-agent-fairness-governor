@@ -124,7 +124,10 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
 
     # Append evidence log if requested.
     if log:
-        entry = build_evidence_entry(policy_cfg, len(task_list), len(agent_list), metrics)
+        entry = build_evidence_entry(
+            policy_cfg, len(task_list), len(agent_list), metrics,
+            run_digest=digest, tasks=task_list, decisions=decisions,
+        )
         try:
             append_evidence(entry, log)
         except OSError as exc:

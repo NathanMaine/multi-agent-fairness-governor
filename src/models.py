@@ -143,3 +143,8 @@ class EvidenceEntry:
     policy_hash: str = ""
     weighted_skew_ratio: float = 1.0
     excess_skew_ratio: float = 1.0
+    run_digest: str = ""
+    policy: dict = field(default_factory=dict)
+    agents: list = field(default_factory=list)  # One dict per AgentShare.
+    tasks: list = field(default_factory=list)  # [task_id, priority], in file order.
+    assignments: list = field(default_factory=list)  # [task_id, agent_id], as assigned.
