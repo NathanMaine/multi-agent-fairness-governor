@@ -103,7 +103,7 @@ def _weighted_skew(counts: Dict[str, int], weights: Dict[str, int]) -> float:
     return float(min(highest / lowest, Fraction(sys.float_info.max)))
 
 
-def _fair_shares(total: int, agents: List[Agent]) -> Dict[str, Fraction]:
+def fair_shares(total: int, agents: List[Agent]) -> Dict[str, Fraction]:
     """Split *total* tasks by weight, never giving an agent more than its capacity."""
     shares: Dict[str, Fraction] = {}
     remaining = total
@@ -137,7 +137,7 @@ def _excess_skew(counts: Dict[str, int], agents: List[Agent]) -> float:
     is capped and at least one task is assigned, it equals
     ``weighted_skew_ratio``.
     """
-    shares = _fair_shares(sum(counts.values()), agents)
+    shares = fair_shares(sum(counts.values()), agents)
     loads: List[Fraction] = []
     largest_target = 1
     for agent_id, count in counts.items():
