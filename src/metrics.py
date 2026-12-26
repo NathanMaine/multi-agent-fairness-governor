@@ -1,8 +1,10 @@
 """Fairness metrics computation and labeling.
 
 Computes task_count_per_agent, min/max tasks, skew_ratio, weighted_skew_ratio,
-and excess_skew_ratio. The fairness label compares excess_skew_ratio, the
-distance from the best achievable split, with the policy's max_skew_ratio.
+and excess_skew_ratio, and a row per agent. The fairness label reports, in this
+order: an imbalance (excess_skew_ratio, the distance from the best achievable
+split, against the policy's max_skew_ratio), unassigned tasks, or a split that a
+capacity limit bent away from the weights.
 """
 
 import math

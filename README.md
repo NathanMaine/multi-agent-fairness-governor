@@ -40,7 +40,7 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] A row per agent showing its share, what it got and whether it was full
 - [x] Input validation with one-line error messages
 - [x] Evidence log that records each run in full
-- [x] 328 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] 334 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
 - [ ] Continuous integration
 

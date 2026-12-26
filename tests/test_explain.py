@@ -85,6 +85,19 @@ class TestLabel:
         assert [r.result for r in metrics.agents] == ["below_share", "above_share"]
 
 
+def test_a_mild_imbalance_outranks_unfinished_work():
+    agents = equal(None, None)
+    decisions = [AllocationDecision("a{}".format(i), "a0") for i in range(3)]
+    decisions += [AllocationDecision("b{}".format(i), "a1") for i in range(5)]
+    metrics = compute_metrics(decisions, agents, PolicyConfig(), unassigned=["z"])
+    assert metrics.fairness_label == "mild_imbalance"
+
+
+def test_a_mild_imbalance_outranks_a_bent_split():
+    # Best achievable is 1, 4 and 4, so 1, 3 and 5 is avoidably uneven and also bent.
+    assert split(equal(1, None, None), [1, 3, 5]).fairness_label == "mild_imbalance"
+
+
 def test_very_large_weights_give_plain_numbers():
     metrics = measure([Agent("a", 10**19), Agent("b", 10**19)], 4)
     assert [r.weight_share for r in metrics.agents] == [2.0, 2.0]

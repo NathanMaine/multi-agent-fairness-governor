@@ -13,9 +13,15 @@ from typing import Dict, List, Optional
 PRIORITY_ORDER = {"high": 0, "normal": 1, "low": 2}
 
 
+# Python refuses to print integers of a few thousand digits, so output would fail.
+_INT_LIMIT = 10**1000
+
+
 def _as_int(value: object, label: str) -> int:
     """Return *value* as an int. Integral floats pass; bools and strings do not."""
     if isinstance(value, int) and not isinstance(value, bool):
+        if abs(value) >= _INT_LIMIT:
+            raise ValueError(f"{label} is out of range")
         return value
     if isinstance(value, float) and value.is_integer():
         return int(value)

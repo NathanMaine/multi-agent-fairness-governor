@@ -9,6 +9,8 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from tests.test_cli import run_module
 
 WEIGHTED = (
@@ -195,7 +197,7 @@ def test_capped_agent_is_named_on_stderr(tmp_path):
         "\nSummary: 6 of 6 tasks allocated to 2 agents "
         "(strategy=weighted_round_robin, fairness=constrained, "
         "skew=5.0, weighted_skew=5.0, excess_skew=1.0)\n"
-        "Off share: 'a' got 1, share by weight 3; 'b' got 5, share by weight 3\n"
+        "Off share: 'b' got 5, share by weight 3; 'a' got 1, share by weight 3\n"
         "At capacity: 'a' (1)\n"
     )
 
@@ -210,7 +212,8 @@ def test_stderr_names_at_most_ten_agents(tmp_path):
         "allocate", "--tasks", str(tasks), "--agents", str(agents), "--policy", "fixtures/policy.json"
     )
     off_share, at_capacity = proc.stderr.splitlines()[-2:]
-    assert off_share.startswith("Off share: ")
+    # The agent that took the extra work is named even when the list is cut.
+    assert off_share.startswith("Off share: 'open' got 27, share by weight 3; ")
     assert off_share.count(" got ") == 10
     assert off_share.endswith("; and 3 more")
     assert at_capacity.startswith("At capacity: ")
@@ -274,3 +277,35 @@ def test_version_1_lines_are_left_as_they_are(tmp_path):
     lines = log.read_text(encoding="utf-8").splitlines(True)
     assert lines[0] == old
     assert json.loads(lines[1])["schema_version"] == 2
+
+
+def test_balanced_run_names_nobody_even_with_a_full_agent(tmp_path):
+    proc = _run_with_agents(tmp_path, [{"agent_id": "a", "capacity": 3}, {"agent_id": "b"}])
+    assert json.loads(proc.stdout)["metrics"]["fairness_label"] == "balanced"
+    assert "At capacity" not in proc.stderr and "Off share" not in proc.stderr
+
+
+def test_large_shares_are_printed_in_full(tmp_path):
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(json.dumps([{"task_id": i} for i in range(200001)]), encoding="utf-8")
+    agents = tmp_path / "agents.json"
+    agents.write_text('[{"agent_id": "a", "capacity": 1}, {"agent_id": "b"}]', encoding="utf-8")
+    proc = run_module(
+        "allocate", "--tasks", str(tasks), "--agents", str(agents), "--policy", "fixtures/policy.json"
+    )
+    assert "'a' got 1, share by weight 100000.5\n" in proc.stderr
+
+
+@pytest.mark.parametrize("field", ["weight", "capacity"])
+def test_absurdly_large_numbers_give_a_one_line_error(tmp_path, field):
+    agents = tmp_path / "agents.yaml"
+    agents.write_text("- agent_id: a\n  {}: 0x{}\n".format(field, "f" * 4000), encoding="utf-8")
+    proc = run_module(
+        "allocate",
+        "--tasks", "fixtures/tasks.json",
+        "--agents", str(agents),
+        "--policy", "fixtures/policy.json",
+    )
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert proc.stderr.splitlines() == ["Error: Agent 'a' {} is out of range".format(field)]

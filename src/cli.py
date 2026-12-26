@@ -147,9 +147,12 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
 
     if metrics.fairness_label != "balanced":
         # Ids are quoted so that one holding a newline cannot start a new line.
+        # Whoever took extra work comes first, so a cut list still names them.
         off_share = [
-            f"{row.agent_id!r} got {row.assigned}, share by weight {row.weight_share:g}"
-            for row in metrics.agents if row.result != "on_share"
+            f"{row.agent_id!r} got {row.assigned}, "
+            f"share by weight {round(row.weight_share, 2):.15g}"
+            for row in sorted(metrics.agents, key=lambda row: row.result != "above_share")
+            if row.result != "on_share"
         ]
         full = [f"{row.agent_id!r} ({row.capacity})" for row in metrics.agents if row.at_capacity]
         if off_share:
