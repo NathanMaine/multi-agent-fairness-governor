@@ -1,6 +1,6 @@
 # Design: remember across runs
 
-Status: proposed, awaiting approval. No product code written yet. Size: a small change with a delicate core, because it alters who gets which task and keeps state between runs.
+Status: approved with the three decisions below as proposed, and implemented on `feat/carry-over-memory`. Size: a small change with a delicate core, because it alters who gets which task and keeps state between runs.
 
 ## Why
 

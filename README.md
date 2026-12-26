@@ -4,7 +4,8 @@ A small command-line tool that hands a batch of tasks to a set of worker agents 
 
 - an allocation map saying which agent got which task, plus any task that did not fit,
 - fairness metrics, what each agent was due and received, and a label that says when work was left undone or a limit bent the weights,
-- optionally, one appended evidence record that describes the whole run.
+- optionally, one appended evidence record that describes the whole run,
+- optionally, memory of earlier runs, so an agent that got less than its share is served first next time.
 
 This is a personal R&D prototype, not a production scheduling or orchestration system.
 
@@ -14,7 +15,7 @@ This is a personal R&D prototype, not a production scheduling or orchestration s
 
 Every command in the demo was run on synthetic data, and what it printed is shown in full. For display only: each allocation entry and the per-agent counts are put on one line, evidence timestamps are pinned to a fixed date, colour codes are removed, the temporary folder appears as `/workspace`, `python` stands for the interpreter that ran the capture, and the exit code is added after rejected runs. The checks in the last scene run from the repository root.
 
-The screenshots and video were recorded before the output gained `run_digest` and `agents`, and before the label could read `incomplete` or `constrained`.
+The screenshots and video were recorded before the output gained `run_digest` and `agents`, and before the label could read `incomplete` or `constrained`, and before `--carry-over` was added.
 
 ## Goals
 
@@ -38,14 +39,16 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] Interleaved weighted allocation with priority ordering and capacity limits
 - [x] Raw, weight-adjusted and best-achievable skew ratios, with a fairness label
 - [x] A row per agent showing its share, what it got and whether it was full
+- [x] Optional memory across runs (`--carry-over`)
 - [x] Input validation with one-line error messages
 - [x] Evidence log that records each run in full
-- [x] 334 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] 386 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
 - [ ] Continuous integration
 
 ## What's new
 
+- **It can remember across runs.** With `--carry-over`, what an agent is owed is carried to the next run, and a limit that keeps cutting one agent's share reads `falling_behind`. Without the option, assignments, output and records are as before. See [Remember across runs](#remember-across-runs).
 - **The label can now flag a command-line run.** It reads `incomplete` when tasks are left over and `constrained` when a capacity limit bent the weights. It used to read `balanced` every time.
 - **Each run explains itself.** Output lists every agent's share by weight, what it got and whether it was full, and standard error names the agents when the label is not `balanced`.
 - **Evidence that stands on its own.** A log line holds the settings, tasks, agents and assignments, with a digest that also appears in the output.
@@ -71,7 +74,7 @@ There have been three audit passes and a follow-up ([`AUDIT_AND_PLAN.md`](AUDIT_
 **Behavior you may notice if you used an earlier version:**
 
 - The same input can be assigned to different agents when any `weight` is above 1. Earlier versions gave each agent its whole weight block in turn.
-- `fairness_label` is judged against the best achievable split, so results labelled imbalanced before can read `balanced`. It can also read `incomplete` or `constrained`, so code that expects three values needs updating.
+- `fairness_label` is judged against the best achievable split, so results labelled imbalanced before can read `balanced`. It can also read `incomplete`, `constrained` or, with `--carry-over`, `falling_behind`, so code that expects three values needs updating.
 - Output has `run_digest` and `metrics.agents`, and evidence lines are much longer (`schema_version` 2).
 - Output has two new metrics, `weighted_skew_ratio` and `excess_skew_ratio`. Evidence records also gain `unassigned_count` and `policy_hash`.
 - Some input that used to run is now rejected: non-boolean `respect_priority` (including `0` and `1`), fractional `capacity`, boolean `weight` or `capacity`, `NaN` as `max_skew_ratio`, blank, null or duplicate ids, bare YAML `yes`, `no`, `on` or `off` as an id, and unknown or repeated keys.
@@ -99,6 +102,7 @@ flowchart TD
         AL["2 Allocate<br/>allocator.py"]
         M["3 Measure<br/>metrics.py"]
         R["4 Record<br/>evidence.py"]
+        MEM["Remember<br/>memory.py"]
     end
     T --> C
     A --> C
@@ -112,6 +116,8 @@ flowchart TD
     M -->|summary and warnings| S(["stderr"])
     O -->|only with --log| R
     R --> J[("evidence log, append only")]
+    J -.->|only with --carry-over| MEM
+    MEM -.->|balances| AL
 ```
 
 | Subsystem | Takes in | Does | Hands on |
@@ -121,6 +127,7 @@ flowchart TD
 | `allocator.py` | Those objects | Orders tasks by priority, then picks an agent for each | Decisions and unassigned task ids |
 | `metrics.py` | Decisions and agents | Counts tasks, computes three skew ratios, a row per agent and a label | Metrics |
 | `evidence.py` | Policy, inputs, decisions and metrics | Digests the run, builds a record of it and appends it | Run digest, one JSON line |
+| `memory.py` (only with `--carry-over`) | The log, agents and metrics | Locks the log, reads what agents are owed, works out new balances and the label | Balances, label, extra row fields |
 
 ### One run from start to finish
 
@@ -163,7 +170,7 @@ sequenceDiagram
     end
 ```
 
-A failed write ends the run with exit `1`. If `--out` cannot be written, no evidence is recorded. If the log cannot be written, the allocation has already been produced and the error says that no evidence was recorded. Nothing is retried.
+A failed write ends the run with exit `1`. If `--out` cannot be written, no evidence is recorded. If the log cannot be written, the allocation has already been produced and the error says that no evidence was recorded; with `--carry-over` it also says the run is not remembered. Nothing is retried.
 
 ### States of a run
 
@@ -173,6 +180,7 @@ stateDiagram-v2
     Started --> UsageError: bad option, missing input or shared file
     Started --> Loaded: all three files valid
     Started --> Failed: invalid input
+    Loaded --> Failed: log locked or unreadable (--carry-over)
     Loaded --> Allocated: each task assigned or listed as unassigned
     Allocated --> Measured: ratios and label
     Measured --> Reported: stdout or --out
@@ -213,7 +221,7 @@ Unassigned tasks are not a failure state: the run still exits `0` and lists them
 
 ![The saved allocation file and two evidence records with different policy digests](docs/demo/screenshots/04-evidence-log.png)
 
-**In:** `--out allocation.json` and `--log evidence.jsonl`, then a second logged run with capacity limits and a policy that ignores priority. **Out:** a saved allocation and one appended line per run. **Guarantee:** different policy settings produce a different `policy_hash`. The log has no locking for concurrent writers.
+**In:** `--out allocation.json` and `--log evidence.jsonl`, then a second logged run with capacity limits and a policy that ignores priority. **Out:** a saved allocation and one appended line per run. **Guarantee:** different policy settings produce a different `policy_hash`. Without `--carry-over` the log has no locking for concurrent writers.
 
 ### 5. Input guardrails
 
@@ -257,7 +265,7 @@ python -m src allocate \
 
 This outputs an allocation map and fairness metrics to stdout, and a one-line summary to stderr.
 
-Exit codes: `0` for a completed run, including one that leaves tasks unassigned (a warning lists them); `1` for invalid input or a failed write; `2` for bad command-line arguments, including an input path that does not exist, or `--out` or `--log` naming the same file as an input or as each other.
+Exit codes: `0` for a completed run, including one that leaves tasks unassigned (a warning lists them); `1` for invalid input, a failed write, or a `--carry-over` log that is locked or cannot be read; `2` for bad command-line arguments, including an input path that does not exist, `--out` or `--log` naming the same file as an input or as each other, `--carry-over` without a regular-file `--log`, or `--out` naming its lock file.
 
 ### Write output to a file
 
@@ -289,6 +297,38 @@ Each run appends a single JSONL line. It contains:
 A line describes its run without the input files, so task and agent ids are written to the log and a line grows with the batch. Lines without `schema_version` come from earlier versions; their label came from `excess_skew_ratio`, or from a skew ratio in still older ones.
 
 `run_digest` is a SHA-256 of the allocator version, policy, tasks, agents and assignments. It holds no time or random value, and it matches a saved allocation to its log line. It does not protect the log: someone who edits a line can recompute it.
+
+### Remember across runs
+
+Each run starts from zero unless you pass `--carry-over` with `--log`:
+
+```bash
+python -m src allocate \
+  --tasks fixtures/tasks.json \
+  --agents fixtures/agents.json \
+  --policy fixtures/policy.json \
+  --log evidence.jsonl \
+  --carry-over
+```
+
+The log is the memory; there is no second file. Every agent has a **balance**, the number of tasks it is owed:
+
+`new balance = old balance + share after limits - tasks assigned`
+
+- Three equal agents given one task per run are served `a`, `b`, `c`, `a`. Without the option `a` gets it every time.
+- With fixed weights and no limits, many small runs assign the same way as one run of all the tasks.
+- "Share after limits" is the best achievable share under each agent's `capacity`. A limit you set creates no debt, and neither does an unassigned task; only rounding and turn order are repaid.
+- An agent left out of a run, or at `capacity` 0, keeps its balance. A new agent starts at 0.
+
+An agent is **falling behind** when, over the last 20 carry-over runs it took part in, limits cut its share at least twice, by at least one task in total, and its share by weight is more than `max_skew_ratio` times its share after limits. For example, ten tasks a run between `a` (capacity 1) and `b` read `constrained` on the first run and `falling_behind` on the second:
+
+```text
+Falling behind: 'a' share by weight 10, after limits 2 over 2 runs
+```
+
+With the option, each agent row also has `share_after_limits`, `owed_before` and `owed_after`, `metrics` has `runs_remembered`, and the log line has `carry_over`, `balances_before`, `balances_after` (exact fractions such as `"-2/3"`, for every agent ever seen) and a `run_digest` that also covers `balances_before`. The imbalance labels are not applied, because a run that repays an agent looks lopsided on its own.
+
+While it runs, the tool holds `evidence.jsonl.lock`. If the log's last line is cut off, a line cannot be read, or the lock already exists, it assigns nothing and says why in one line. A missing or empty log starts from zero and says so on standard error.
 
 ### Example output
 
@@ -357,15 +397,15 @@ It compares with `origin/main` unless `--base` names another revision, which mus
 
 ## Allocation Algorithm
 
-The allocator uses an interleaved **weighted round-robin** strategy (`weighted_round_robin`):
+The allocator uses an interleaved **weighted round-robin** strategy (`weighted_round_robin`). The steps below describe a run without `--carry-over`; with it, each balance shifts the agent's place in the order (see [Remember across runs](#remember-across-runs)).
 
 1. If `respect_priority` is enabled in the policy, tasks are sorted by priority (high > normal > low). Within the same priority level, original order is preserved (stable sort).
 2. Each task is assigned by the Balinski-Young quota method. Only agents still short of their weighted share of the new total are candidates. A share never exceeds the agent's `capacity`; what a capped agent cannot take is spread over the others by weight. The one with the smallest `(assigned + 1) / weight` wins; ties go to the agent listed first. For example, agents `[A(w=1), B(w=2), C(w=1)]` receive tasks in the order `B, A, B, C`, then repeat.
 3. If no agent can accept a task (all at capacity), the task is marked as unassigned.
 
-Every agent stays within one task of its share for any batch size. Without capacity limits this follows from the method, and a batch that is a whole multiple of the sum of the weights is split exactly. With limits it has been checked by randomized testing, not proved. With equal weights the order is plain round-robin. Earlier versions filled each agent's whole weight block in turn, so the same input can now be assigned differently when a weight is above 1.
+Without `--carry-over`, every agent stays within one task of its share for any batch size. Without capacity limits this follows from the method, and a batch that is a whole multiple of the sum of the weights is split exactly. With limits it has been checked by randomized testing, not proved. With equal weights the order is plain round-robin. Earlier versions filled each agent's whole weight block in turn, so the same input can now be assigned differently when a weight is above 1.
 
-The allocator is **deterministic**: given the same inputs, it always produces the same output.
+The allocator is **deterministic**: given the same inputs (and, with `--carry-over`, the same log), it always produces the same output.
 
 ## Fairness Metrics
 
@@ -383,13 +423,15 @@ The allocator is **deterministic**: given the same inputs, it always produces th
   - `constrained` -- an agent is off its share by weight and some agent's capacity is below its share
   - `balanced` -- none of the above
 
+  With `--carry-over` the list is `incomplete`, `falling_behind`, `constrained` (a limit moved an agent's share after limits outside its share by weight, rounded down or up) and `balanced`.
+
 **Best achievable split.** Each agent's fair share is its weighted portion of the assigned tasks, with anything above an agent's `capacity` redistributed to the others. Tasks cannot be divided, so holding that share rounded up or down is on target. `excess_skew_ratio` gives every on-target agent a load of 1, gives any other agent its count divided by the nearest target (an agent with no share at all scores its count plus one), and takes highest over lowest. The lowest is never counted above 1 and is floored like the weighted ratio. When all shares are whole numbers, no capacity binds and at least one task is assigned, it equals `weighted_skew_ratio`.
 
 A split with every agent on target scores 1.0. The reverse has one exception, caused by the floor: when no agent's target is above one task, an idle agent that is owed a task still passes. Weights 1, 1 and 2 with counts 1, 1 and 0 score 1.0 although the third agent's share is exactly 1.
 
 Every rounding counts as equally good, which is lenient when many shares are below one task: 100 idle agents of weight 1000 beside 100 agents of weight 1 that take all 100 tasks still score 1.0, with a weighted skew of 1000. The ratio is also not a validator for capacity limits or agent ids.
 
-**What this means for this CLI.** The built-in allocator keeps every agent within rounding of the best achievable split, so its runs never read `mild_imbalance` or `strong_imbalance`, and `max_skew_ratio` does not change their label. Those two flag allocations from other sources passed to `compute_metrics`. Command-line runs read `balanced`, `incomplete` or `constrained`. `constrained` is not a failure: it also appears when you cap an agent on purpose. Rounding is never flagged, so weights 1 and 10 with 4 tasks give a weighted skew of 4 and the label `balanced`.
+**What this means for this CLI.** The built-in allocator keeps every agent within rounding of the best achievable split, so its runs never read `mild_imbalance` or `strong_imbalance`. `max_skew_ratio` changes a CLI label only with `--carry-over`, through `falling_behind`. Those two flag allocations from other sources passed to `compute_metrics`. Command-line runs without `--carry-over` read `balanced`, `incomplete` or `constrained`. `constrained` is not a failure: it also appears when you cap an agent on purpose. Rounding is never flagged, so weights 1 and 10 with 4 tasks give a weighted skew of 4 and the label `balanced`.
 
 ## Input Formats
 
@@ -417,8 +459,12 @@ See `SPEC.md` for detailed requirements.
 
 ## Known limitations
 
-- `max_skew_ratio` does not change the label on CLI runs (see [Fairness Metrics](#fairness-metrics)).
-- Each run stands alone. Nothing is carried over, so repeated one-task runs go to the same agent.
+- Without `--carry-over`, `max_skew_ratio` does not change the label on CLI runs, and each run stands alone, so repeated one-task runs go to the same agent.
+- `--carry-over` counts tasks only, not priorities or sizes, so a repaid agent may get low-priority work.
+- Balances follow agent ids. A renamed agent starts at zero and its old balance stays in the log. Runs without the option are not counted.
+- The balances are trusted as written. Someone who edits the log can change who gets work.
+- A carry-over run reads the whole log, so it slows as the log grows.
+- A run that is killed can leave the `.lock` file behind. Remove it when no run is active.
 - Evidence lines hold every task id and grow with the batch.
 - The label can miss an idle agent that is owed one task, when no agent is owed more than one. The built-in allocator does not produce such a split.
 - `--out` is not written atomically and will overwrite an existing file that is not named elsewhere in the same run, such as an older log.
@@ -428,7 +474,7 @@ See `SPEC.md` for detailed requirements.
 - A JSON input saved with a UTF-8 byte order mark is rejected. Save it without one.
 - If whatever reads standard output stops early, for example `head` on a large result, the run exits `1` with no message and records no evidence.
 - `--log ""` (for example from an unset shell variable) records no evidence and gives no message.
-- The evidence log has no locking for concurrent writers.
+- Only `--carry-over` runs take the lock. Other runs writing the same log at the same time are not held back.
 - Wait-time metrics (listed under Goals) and the `fair_share` strategy named in `SPEC.md` are not implemented.
 
 Open decisions and the rest of the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md).
@@ -445,6 +491,7 @@ Open decisions and the rest of the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AN
   - `allocator.py` -- deterministic interleaved weighted round-robin allocator
   - `metrics.py` -- fairness metrics computation and labeling
   - `evidence.py` -- append-only JSONL evidence logging
+  - `memory.py` -- balances across runs, the falling-behind rule and the log lock
   - `cli.py` -- Click CLI entry point
 - `fixtures/` -- sample input data (tasks, agents, policy configs)
 - `tests/` -- pytest test suite

@@ -138,13 +138,20 @@ The governor should compute simple metrics such as:
 
 - `agents`: one row per agent with `agent_id`, `weight`, `capacity`, `weight_share` (share of the assigned tasks by weight, ignoring capacity), `assigned`, `at_capacity` and `result` (`on_share`, `above_share`, `capped` or `below_share`)
 
-Based on these, the tool derives a fairness label. The first that applies wins:
+Based on these, the tool derives a fairness label. Without carry-over, the first that applies wins:
 
 - `strong_imbalance` (excess_skew_ratio > 1.5 and > `max_skew_ratio`)
 - `mild_imbalance` (excess_skew_ratio > 1.5 and <= `max_skew_ratio`)
 - `incomplete` (at least one task is unassigned)
 - `constrained` (an agent is outside its share by weight, rounded down or up, and some agent's capacity is below its share)
 - `balanced` (none of the above)
+
+**Carry-over (optional).** With `--carry-over` and `--log`, each agent has a balance, the number of tasks it is owed, read from the log and updated after the run as `old balance + share after limits - tasks assigned`. A configured `capacity` and unassigned tasks create no debt. Agent rows gain `share_after_limits`, `owed_before` and `owed_after`, metrics gain `runs_remembered`, and the label is the first of:
+
+- `incomplete`
+- `falling_behind` (over the last 20 carry-over runs an agent took part in, limits cut its share at least twice and by at least one task in total, and its share by weight is more than `max_skew_ratio` times its share after limits)
+- `constrained` (a limit moved an agent's share after limits outside its share by weight, rounded down or up)
+- `balanced`
 
 The summary can be returned as JSON and/or a short human-readable paragraph.
 
@@ -168,6 +175,9 @@ Each allocation run appends an entry to an evidence log in JSONL or CSV, e.g.:
 - `agents`: the rows from 3.5
 - `tasks`: `[task_id, priority]` pairs in file order
 - `assignments`: `[task_id, agent_id]` pairs in assignment order
+- with carry-over only: `carry_over`, `balances_before` and `balances_after` (fractions as strings); `run_digest` then also covers `balances_before`
+
+A carry-over run assigns nothing if the log's last line is cut off, a line cannot be read, or `<log>.lock` exists.
 
 Example JSONL (`policy`, `agents`, `tasks` and `assignments` are left out here):
 
@@ -213,6 +223,7 @@ The first slice uses an interleaved weighted round-robin (Balinski-Young quota m
 - A share never exceeds the agent's capacity, and every agent stays within one task of its share for any batch size.
 - Track `task_count_per_agent` as tasks are assigned.
 - If no agent can accept a task (capacity reached), mark it as unassigned.
+- With carry-over, balances of agents that can take work are first shifted to sum to zero by weight; candidates are agents with room where `balance + share - assigned > 0`, the smallest `(assigned + 1 - balance) / weight` wins, and if limits leave no candidate the agent with room that is owed most wins. With all balances zero this is the rule above.
 
 Policy behavior and constraints should be documented in code comments and/or the README.
 
@@ -223,7 +234,7 @@ Policy behavior and constraints should be documented in code comments and/or the
 This prototype is considered “working” when:
 
 - A user can run a command or call an endpoint with a tasks file, an agents file, and a policy configuration file.
-- The tool returns an allocation map, basic metrics (`task_count_per_agent`, `skew_ratio`, `weighted_skew_ratio`, `excess_skew_ratio`), and a fairness label (`balanced`, `constrained`, `incomplete`, `mild_imbalance`, or `strong_imbalance`).
+- The tool returns an allocation map, basic metrics (`task_count_per_agent`, `skew_ratio`, `weighted_skew_ratio`, `excess_skew_ratio`), and a fairness label (`balanced`, `constrained`, `incomplete`, `mild_imbalance`, or `strong_imbalance`, plus `falling_behind` with carry-over).
 - An evidence log entry is appended for each run with timestamp, policy identifier, task and agent counts, and fairness label.
 - There are basic run instructions in `README.md`.
 

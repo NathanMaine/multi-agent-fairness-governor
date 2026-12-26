@@ -364,3 +364,13 @@ Approved by the owner after a second readiness audit at `1779037`, whose report 
 - **Output tests.** `tests/test_cli_output.py` compares printed and recorded values, after eight deliberate faults in the CLI left the earlier suite green.
 
 Still open: nothing is carried between runs, there is no command that checks a logged run, and the media in `docs/demo/` shows the earlier output.
+
+## 28. Follow-up: Remember Across Runs
+
+Approved by the owner. Design: `docs/superpowers/specs/2026-12-26-carry-over-memory-design.md`.
+
+- **Balances (starvation across runs).** With `--carry-over`, what each agent is owed is read from the evidence log and repaid. Without it, assignments, output and records are unchanged.
+- **`max_skew_ratio` now has a CLI effect (the rest of D-12), with `--carry-over` only.** It sets when limits that keep cutting an agent's share read `falling_behind`.
+- **Locking.** Carry-over runs hold `<log>.lock`. Runs without the option still write unlocked.
+
+Still open: there is no command that checks a logged run, a carry-over run reads the whole log, and the media in `docs/demo/` shows the earlier output.
