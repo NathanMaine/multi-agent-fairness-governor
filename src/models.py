@@ -154,3 +154,5 @@ class EvidenceEntry:
     agents: List[Dict[str, object]] = field(default_factory=list)  # One per AgentShare.
     tasks: List[List[str]] = field(default_factory=list)  # [task_id, priority], in file order.
     assignments: List[List[str]] = field(default_factory=list)  # [task_id, agent_id], as assigned.
+    balances_before: Optional[Dict[str, str]] = None  # Set on carry-over runs only.
+    balances_after: Optional[Dict[str, str]] = None

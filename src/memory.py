@@ -28,8 +28,8 @@ _BALANCE = re.compile(r"-?[0-9]{1,40}(/[0-9]{1,40})?")
 Shares = Tuple[Fraction, Fraction]
 
 
-class LockHeld(Exception):
-    """Another run holds the log, or a stopped run left its lock behind."""
+class LockError(Exception):
+    """The log could not be locked: another run holds it, or a stopped one left its lock."""
 
 
 @dataclass
@@ -172,14 +172,16 @@ def lock_path(log_path: str) -> str:
 def lock(log_path: str) -> Iterator[None]:
     """Hold the log for one run, so two runs cannot repay the same debt."""
     path = lock_path(log_path)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
     except FileExistsError:
-        raise LockHeld(
+        raise LockError(
             f"Another run is using {log_path}, or a stopped run left {path}. "
             "Remove it if no run is active."
         ) from None
+    except OSError as exc:
+        raise LockError(f"Could not lock {log_path}: {exc}") from exc
     try:
         yield
     finally:

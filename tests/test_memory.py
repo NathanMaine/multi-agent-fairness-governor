@@ -7,7 +7,7 @@ from fractions import Fraction
 import pytest
 
 from src.allocator import allocate
-from src.memory import LockHeld, lock, read_history, remember
+from src.memory import LockError, lock, read_history, remember
 from src.metrics import compute_metrics
 from src.models import Agent, PolicyConfig, Task
 
@@ -193,7 +193,7 @@ class TestLock:
     def test_a_second_run_is_refused_while_the_first_holds_the_log(self, tmp_path):
         log = str(tmp_path / "log")
         with lock(log):
-            with pytest.raises(LockHeld, match="log.lock"):
+            with pytest.raises(LockError, match="log.lock"):
                 with lock(log):
                     pass
         with lock(log):

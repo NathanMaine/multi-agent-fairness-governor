@@ -12,8 +12,9 @@ import json
 import math
 from dataclasses import asdict
 from datetime import datetime, timezone
+from fractions import Fraction
 from pathlib import Path
-from typing import Dict, List, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from src.models import Agent, AllocationDecision, AllocationMetrics, EvidenceEntry, PolicyConfig, Task
 
@@ -29,11 +30,17 @@ def policy_record(policy: PolicyConfig) -> Dict[str, object]:
     return settings
 
 
+def balance_record(balances: Dict[str, Fraction]) -> Dict[str, str]:
+    """Balances as exact strings, such as ``"-2/3"``."""
+    return {agent: str(value) for agent, value in balances.items()}
+
+
 def run_digest(
     policy: PolicyConfig,
     tasks: List[Task],
     agents: List[Agent],
     decisions: List[AllocationDecision],
+    balances: Optional[Dict[str, Fraction]] = None,
 ) -> str:
     """Return a digest of what went into a run and what came out.
 
@@ -46,6 +53,8 @@ def run_digest(
         "agents": [[a.agent_id, a.weight, a.capacity] for a in agents],
         "assignments": [[d.task_id, d.agent_id] for d in decisions],
     }
+    if balances is not None:  # A carry-over run also depends on what was owed.
+        run["balances_before"] = balance_record(balances)
     canonical = json.dumps(run, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -64,6 +73,9 @@ def build_evidence_entry(
     run_digest: str = "",
     tasks: Sequence[Task] = (),
     decisions: Sequence[AllocationDecision] = (),
+    agent_rows: Optional[List[Dict[str, object]]] = None,
+    balances_before: Optional[Dict[str, Fraction]] = None,
+    balances_after: Optional[Dict[str, Fraction]] = None,
 ) -> EvidenceEntry:
     """Create an evidence entry from the current run's data.
 
@@ -84,9 +96,11 @@ def build_evidence_entry(
         excess_skew_ratio=metrics.excess_skew_ratio,
         run_digest=run_digest,
         policy=policy_record(policy),
-        agents=[asdict(row) for row in metrics.agents],
+        agents=[asdict(row) for row in metrics.agents] if agent_rows is None else agent_rows,
         tasks=[[t.task_id, t.priority] for t in tasks],
         assignments=[[d.task_id, d.agent_id] for d in decisions],
+        balances_before=None if balances_before is None else balance_record(balances_before),
+        balances_after=None if balances_after is None else balance_record(balances_after),
     )
 
 
@@ -117,5 +131,9 @@ def append_evidence(entry: EvidenceEntry, log_path: str) -> None:
         "tasks": entry.tasks,
         "assignments": entry.assignments,
     }
+    if entry.balances_after is not None:
+        record["carry_over"] = True
+        record["balances_before"] = entry.balances_before
+        record["balances_after"] = entry.balances_after
     with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")

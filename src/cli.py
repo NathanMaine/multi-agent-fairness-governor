@@ -7,13 +7,15 @@ Usage::
         --agents fixtures/agents.json \\
         --policy fixtures/policy.json \\
         [--log evidence.jsonl] \\
+        [--carry-over] \\
         [--out allocation.json]
 """
 
 import json
 import os
 import sys
-from dataclasses import asdict
+from contextlib import nullcontext
+from dataclasses import asdict, replace
 from typing import List, Optional
 
 import click
@@ -21,7 +23,9 @@ import click
 from src.allocator import allocate as run_allocation
 from src.evidence import append_evidence, build_evidence_entry, run_digest
 from src.loader import load_agents, load_policy, load_tasks
+from src.memory import LockError, lock, lock_path, read_history, remember
 from src.metrics import compute_metrics
+from src.models import Agent, PolicyConfig, Task
 
 
 def _error(message: str) -> click.ClickException:
@@ -58,7 +62,10 @@ def cli() -> None:
 @click.option("--policy", required=True, type=click.Path(exists=True), help="Path to policy config JSON/YAML file.")
 @click.option("--log", default=None, type=click.Path(), help="Path to evidence log file (JSONL, append-only).")
 @click.option("--out", default=None, type=click.Path(), help="Path to write allocation output JSON.")
-def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Optional[str]) -> None:
+@click.option("--carry-over", is_flag=True, help="Remember what each agent is owed, using --log.")
+def allocate(
+    tasks: str, agents: str, policy: str, log: Optional[str], out: Optional[str], carry_over: bool
+) -> None:
     """Allocate tasks to agents using the configured policy and report fairness metrics."""
     # A written file must not replace an input or the evidence log of the same run.
     used = [("--tasks", tasks), ("--agents", agents), ("--policy", policy)]
@@ -70,6 +77,14 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
                 raise click.UsageError(f"{option} and {other} name the same file; nothing was written.")
         used.append((option, target))
 
+    if carry_over:
+        if not log:
+            raise click.UsageError("--carry-over needs --log; nothing was written.")
+        if os.path.exists(log) and not os.path.isfile(log):
+            raise click.UsageError("--carry-over needs --log to be a regular file; nothing was written.")
+        if out and _same_file(out, lock_path(log)):
+            raise click.UsageError("--out names the lock file of --log; nothing was written.")
+
     # Load inputs. Nothing is written until all three are valid.
     try:
         task_list = load_tasks(tasks)
@@ -78,11 +93,43 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
     except (ValueError, OSError, ImportError) as exc:
         raise _error(str(exc)) from exc
 
+    # The lock is held from reading the balances until the new ones are recorded.
+    try:
+        with lock(log) if carry_over else nullcontext():
+            _run(task_list, agent_list, policy_cfg, log, out, carry_over)
+    except LockError as exc:
+        raise _error(str(exc)) from exc
+
+
+def _run(
+    task_list: List[Task],
+    agent_list: List[Agent],
+    policy_cfg: PolicyConfig,
+    log: Optional[str],
+    out: Optional[str],
+    carry_over: bool,
+) -> None:
+    """Allocate, report and record one run."""
+    history = None
+    if carry_over:
+        try:
+            history = read_history(log)
+        except (ValueError, OSError) as exc:
+            raise _error(str(exc)) from exc
+
     # Run allocation.
-    decisions, unassigned = run_allocation(task_list, agent_list, policy_cfg)
+    decisions, unassigned = run_allocation(
+        task_list, agent_list, policy_cfg, history.balances if history else None
+    )
 
     # Compute metrics.
     metrics = compute_metrics(decisions, agent_list, policy_cfg, unassigned)
+    rows = [asdict(row) for row in metrics.agents]
+    memory = None
+    if history:
+        memory = remember(history, agent_list, metrics, policy_cfg.max_skew_ratio)
+        metrics = replace(metrics, fairness_label=memory.label)
+        rows = [dict(row, **extra) for row, extra in zip(rows, memory.rows)]
 
     # Build output payload.
     allocation_output = [
@@ -97,12 +144,16 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
         "weighted_skew_ratio": metrics.weighted_skew_ratio,
         "excess_skew_ratio": metrics.excess_skew_ratio,
         "fairness_label": metrics.fairness_label,
-        "agents": [asdict(row) for row in metrics.agents],
+        "agents": rows,
     }
+    if history:
+        metrics_output["runs_remembered"] = history.runs
     if metrics.unassigned_tasks:
         metrics_output["unassigned_tasks"] = metrics.unassigned_tasks
 
-    digest = run_digest(policy_cfg, task_list, agent_list, decisions)
+    digest = run_digest(
+        policy_cfg, task_list, agent_list, decisions, history.balances if history else None
+    )
     result = {
         "run_digest": digest,
         "allocation": allocation_output,
@@ -126,13 +177,17 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
     if log:
         entry = build_evidence_entry(
             policy_cfg, len(task_list), len(agent_list), metrics,
-            run_digest=digest, tasks=task_list, decisions=decisions,
+            run_digest=digest, tasks=task_list, decisions=decisions, agent_rows=rows,
+            balances_before=history.balances if history else None,
+            balances_after=memory.balances_after if memory else None,
         )
         try:
             append_evidence(entry, log)
         except OSError as exc:
+            forgotten = " This run is not remembered." if carry_over else ""
             raise _error(
-                f"Allocation output was already produced, but evidence was not recorded in {log}: {exc}"
+                f"Allocation output was already produced, but evidence was not recorded in {log}: "
+                f"{exc}{forgotten}"
             ) from exc
         click.echo(f"Evidence appended to {log}", err=True)
 
@@ -144,6 +199,17 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
         f"excess_skew={metrics.excess_skew_ratio})",
         err=True,
     )
+
+    if history and not history.runs:
+        click.echo(f"Carry-over: no earlier carry-over runs in {log}, starting from zero", err=True)
+
+    if memory and memory.behind:
+        behind = [
+            f"{agent!r} share by weight {round(by_weight, 2):.15g}, "
+            f"after limits {round(after, 2):.15g} over {runs} runs"
+            for agent, by_weight, after, runs in memory.behind
+        ]
+        click.echo(f"Falling behind: {_first_ten(behind, '; ')}", err=True)
 
     if metrics.fairness_label != "balanced":
         # Ids are quoted so that one holding a newline cannot start a new line.
