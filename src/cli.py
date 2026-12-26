@@ -13,12 +13,13 @@ Usage::
 import json
 import os
 import sys
-from typing import Optional
+from dataclasses import asdict
+from typing import List, Optional
 
 import click
 
 from src.allocator import allocate as run_allocation
-from src.evidence import append_evidence, build_evidence_entry
+from src.evidence import append_evidence, build_evidence_entry, run_digest
 from src.loader import load_agents, load_policy, load_tasks
 from src.metrics import compute_metrics
 
@@ -36,6 +37,14 @@ def _same_file(first: str, second: str) -> bool:
     if os.path.exists(first) and os.path.exists(second):
         return os.path.isfile(first) and os.path.samefile(first, second)
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
+
+
+def _first_ten(items: List[str], separator: str) -> str:
+    """Join at most ten items and say how many were left out."""
+    text = separator.join(items[:10])
+    if len(items) > 10:
+        text += f"{separator}and {len(items) - 10} more"
+    return text
 
 
 @click.group()
@@ -88,11 +97,14 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
         "weighted_skew_ratio": metrics.weighted_skew_ratio,
         "excess_skew_ratio": metrics.excess_skew_ratio,
         "fairness_label": metrics.fairness_label,
+        "agents": [asdict(row) for row in metrics.agents],
     }
     if metrics.unassigned_tasks:
         metrics_output["unassigned_tasks"] = metrics.unassigned_tasks
 
+    digest = run_digest(policy_cfg, task_list, agent_list, decisions)
     result = {
+        "run_digest": digest,
         "allocation": allocation_output,
         "metrics": metrics_output,
     }
@@ -129,6 +141,18 @@ def allocate(tasks: str, agents: str, policy: str, log: Optional[str], out: Opti
         f"excess_skew={metrics.excess_skew_ratio})",
         err=True,
     )
+
+    if metrics.fairness_label != "balanced":
+        # Ids are quoted so that one holding a newline cannot start a new line.
+        off_share = [
+            f"{row.agent_id!r} got {row.assigned}, share by weight {row.weight_share:g}"
+            for row in metrics.agents if row.result != "on_share"
+        ]
+        full = [f"{row.agent_id!r} ({row.capacity})" for row in metrics.agents if row.at_capacity]
+        if off_share:
+            click.echo(f"Off share: {_first_ten(off_share, '; ')}", err=True)
+        if full:
+            click.echo(f"At capacity: {_first_ten(full, ', ')}", err=True)
 
     if unassigned:
         click.echo(f"Warning: {len(unassigned)} task(s) could not be assigned: {unassigned}", err=True)

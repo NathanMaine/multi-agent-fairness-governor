@@ -22,8 +22,34 @@ def _pairs(*pairs):
     return [{"task_id": task, "agent_id": "agent-" + agent} for task, agent in pairs]
 
 
+def _row(agent, weight, share, assigned, capacity=None, at_capacity=False, result="on_share"):
+    return {
+        "agent_id": agent, "weight": weight, "capacity": capacity, "weight_share": share,
+        "assigned": assigned, "at_capacity": at_capacity, "result": result,
+    }
+
+
+ROWS = [
+    _row("agent-a", 1, 1.5, 2),
+    _row("agent-b", 2, 3.0, 3),
+    _row("agent-c", 1, 1.5, 1),
+]
+
+# What the digest covers, written out by hand: keys sorted, no spaces.
+CANONICAL = (
+    b'{"agents":[["agent-a",1,null],["agent-b",2,null],["agent-c",1,null]],'
+    b'"allocator_version":1,'
+    b'"assignments":[["t2","agent-b"],["t5","agent-a"],["t1","agent-b"],'
+    b'["t3","agent-c"],["t6","agent-b"],["t4","agent-a"]],'
+    b'"policy":{"max_skew_ratio":2.0,"respect_priority":true,"strategy":"weighted_round_robin"},'
+    b'"tasks":[["t1","normal"],["t2","high"],["t3","normal"],'
+    b'["t4","low"],["t5","high"],["t6","normal"]]}'
+)
+DIGEST = "sha256:" + hashlib.sha256(CANONICAL).hexdigest()
+
 # Six tasks: agent-a gets 2, agent-b 3, agent-c 1. Each rounds its share of 1.5, 3, 1.5.
 EXPECTED = {
+    "run_digest": DIGEST,
     "allocation": _pairs(
         ("t2", "b"), ("t5", "a"), ("t1", "b"), ("t3", "c"), ("t6", "b"), ("t4", "a")
     ),
@@ -35,6 +61,7 @@ EXPECTED = {
         "weighted_skew_ratio": 2.0,
         "excess_skew_ratio": 1.0,
         "fairness_label": "balanced",
+        "agents": ROWS,
     },
 }
 
@@ -97,6 +124,7 @@ def test_tasks_over_capacity_are_listed_and_warned(tmp_path):
         "\nSummary: 4 of 6 tasks allocated to 3 agents "
         "(strategy=weighted_round_robin, fairness=incomplete, "
         "skew=2.0, weighted_skew=1.0, excess_skew=1.0)\n"
+        "At capacity: 'agent-a' (1), 'agent-b' (2), 'agent-c' (1)\n"
         "Warning: 2 task(s) could not be assigned: ['t6', 't4']\n"
     )
 
@@ -126,3 +154,68 @@ def test_evidence_record_matches_the_run(tmp_path):
         "unassigned_count": 0,
         "policy_hash": "sha256:" + hashlib.sha256(settings).hexdigest(),
     }
+
+
+def _run_with_agents(tmp_path, agents, *extra):
+    path = tmp_path / "agents.json"
+    path.write_text(json.dumps(agents), encoding="utf-8")
+    proc = run_module(
+        "allocate",
+        "--tasks", "fixtures/tasks.json",
+        "--agents", str(path),
+        "--policy", "fixtures/policy.json",
+        *extra,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return proc
+
+
+def test_capped_agent_is_named_on_stderr(tmp_path):
+    proc = _run_with_agents(tmp_path, [{"agent_id": "a", "capacity": 1}, {"agent_id": "b"}])
+    assert json.loads(proc.stdout)["metrics"]["agents"] == [
+        _row("a", 1, 3.0, 1, capacity=1, at_capacity=True, result="capped"),
+        _row("b", 1, 3.0, 5, result="above_share"),
+    ]
+    assert proc.stderr == (
+        "\nSummary: 6 of 6 tasks allocated to 2 agents "
+        "(strategy=weighted_round_robin, fairness=constrained, "
+        "skew=5.0, weighted_skew=5.0, excess_skew=1.0)\n"
+        "Off share: 'a' got 1, share by weight 3; 'b' got 5, share by weight 3\n"
+        "At capacity: 'a' (1)\n"
+    )
+
+
+def test_stderr_names_at_most_ten_agents(tmp_path):
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(json.dumps([{"task_id": i} for i in range(39)]), encoding="utf-8")
+    agents = tmp_path / "agents.json"
+    capped = [{"agent_id": "a{}".format(i), "capacity": 1} for i in range(12)]
+    agents.write_text(json.dumps(capped + [{"agent_id": "open"}]), encoding="utf-8")
+    proc = run_module(
+        "allocate", "--tasks", str(tasks), "--agents", str(agents), "--policy", "fixtures/policy.json"
+    )
+    off_share, at_capacity = proc.stderr.splitlines()[-2:]
+    assert off_share.startswith("Off share: ")
+    assert off_share.count(" got ") == 10
+    assert off_share.endswith("; and 3 more")
+    assert at_capacity.startswith("At capacity: ")
+    assert at_capacity.count("(1)") == 10
+    assert at_capacity.endswith(", and 2 more")
+
+
+def test_newline_in_an_agent_id_stays_on_one_line(tmp_path):
+    proc = _run_with_agents(tmp_path, [{"agent_id": "a\nb", "capacity": 1}, {"agent_id": "c"}])
+    lines = proc.stderr.splitlines()
+    assert len(lines) == 4, proc.stderr
+    assert lines[3] == "At capacity: 'a\\nb' (1)"
+
+
+def test_lone_surrogate_in_an_id_still_gets_a_digest(tmp_path):
+    proc = _run_with_agents(tmp_path, [{"agent_id": "\ud800", "capacity": 1}, {"agent_id": "c"}])
+    assert json.loads(proc.stdout)["run_digest"].startswith("sha256:")
+
+
+def test_identical_inputs_print_identical_output():
+    first = run_module("allocate", *WEIGHTED)
+    second = run_module("allocate", *WEIGHTED)
+    assert first.stdout == second.stdout

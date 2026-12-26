@@ -7,11 +7,44 @@ tasks), raw, weighted, and excess skew ratios, and fairness label.
 
 import hashlib
 import json
+import math
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import List
 
-from src.models import AllocationMetrics, EvidenceEntry, PolicyConfig
+from src.models import Agent, AllocationDecision, AllocationMetrics, EvidenceEntry, PolicyConfig, Task
+
+ALLOCATOR_VERSION = 1  # Raise when the same inputs can be assigned differently.
+
+
+def policy_record(policy: PolicyConfig) -> dict:
+    """Return the policy settings in a form that is always valid JSON."""
+    settings = asdict(policy)
+    if not math.isfinite(settings["max_skew_ratio"]):
+        settings["max_skew_ratio"] = str(settings["max_skew_ratio"])
+    return settings
+
+
+def run_digest(
+    policy: PolicyConfig,
+    tasks: List[Task],
+    agents: List[Agent],
+    decisions: List[AllocationDecision],
+) -> str:
+    """Return a digest of what went into a run and what came out.
+
+    It holds no time or random value, so the same run always has the same one.
+    """
+    run = {
+        "allocator_version": ALLOCATOR_VERSION,
+        "policy": policy_record(policy),
+        "tasks": [[t.task_id, t.priority] for t in tasks],
+        "agents": [[a.agent_id, a.weight, a.capacity] for a in agents],
+        "assignments": [[d.task_id, d.agent_id] for d in decisions],
+    }
+    canonical = json.dumps(run, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _hash_policy(policy: PolicyConfig) -> str:
