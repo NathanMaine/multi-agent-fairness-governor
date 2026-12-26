@@ -82,8 +82,9 @@ def allocate(
             raise click.UsageError("--carry-over needs --log; nothing was written.")
         if os.path.exists(log) and not os.path.isfile(log):
             raise click.UsageError("--carry-over needs --log to be a regular file; nothing was written.")
-        if out and _same_file(out, lock_path(log)):
-            raise click.UsageError("--out names the lock file of --log; nothing was written.")
+        for option, target in used:
+            if _same_file(target, lock_path(log)):
+                raise click.UsageError(f"{option} names the lock file of --log; nothing was written.")
 
     # Load inputs. Nothing is written until all three are valid.
     try:
@@ -96,6 +97,9 @@ def allocate(
     # The lock is held from reading the balances until the new ones are recorded.
     try:
         with lock(log) if carry_over and log else nullcontext():
+            # A file system that ignores letter case shows this clash only once the lock exists.
+            if carry_over and log and out and _same_file(out, lock_path(log)):
+                raise click.UsageError("--out names the lock file of --log; nothing was written.")
             _run(task_list, agent_list, policy_cfg, log, out, carry_over)
     except LockError as exc:
         raise _error(str(exc)) from exc

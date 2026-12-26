@@ -1,7 +1,10 @@
 """The allocator when agents are owed tasks, or owe them."""
 
 import random
+import time
 from fractions import Fraction
+
+import pytest
 
 from src.allocator import allocate
 from src.models import Agent, PolicyConfig, Task
@@ -50,6 +53,52 @@ def test_limits_that_leave_no_candidate_still_assign_the_task():
 def test_an_agent_at_capacity_zero_keeps_out_of_the_way():
     agents = [Agent("off", capacity=0), Agent("a"), Agent("b")]
     assert order(agents, 4, owed(off=5)) == ["a", "b", "a", "b"]
+
+
+@pytest.mark.parametrize("agents, balances, first", [
+    # The shift decides: without it the other agent is picked.
+    ([Agent("x", 3, 1), Agent("y", 1, 1)], {"x": -1}, "x"),
+    # The shift follows weight: shared equally, x would win.
+    ([Agent("x", 4, 3), Agent("y", 1, 3)], {"x": 2, "y": 2}, "y"),
+    # An agent at capacity 0 is left out of the shift.
+    ([Agent("off", 1, 0), Agent("x", 3, 1), Agent("y", 1, 1)],
+     {"off": 2, "x": Fraction(-1, 2)}, "x"),
+])
+def test_balances_are_shifted_by_weight_over_usable_agents(agents, balances, first):
+    assert order(agents, 1, owed(**balances)) == [first]
+
+
+def test_with_no_candidate_the_agent_owed_most_wins():
+    agents = [Agent("x", capacity=1), Agent("a"), Agent("b")]
+    assert order(agents, 2, owed(x=10, a=-6, b=-4)) == ["x", "b"]
+
+
+def test_many_fractional_balances_do_not_slow_allocation():
+    rng = random.Random(1)
+    agents = [Agent(str(i), rng.randint(1, 9)) for i in range(300)]
+    balances = {
+        a.agent_id: Fraction(rng.randint(-10**11, 10**11), rng.randint(10**11, 10**12))
+        for a in agents
+    }
+    started = time.process_time()
+    order(agents, 1000, balances)
+    assert time.process_time() - started < 1.0  # An exact sum of the balances took several seconds.
+
+
+def test_the_scan_for_the_agent_owed_most_stays_fast():
+    # Half can take one task each and are owed one; the rest owe one, so most
+    # tasks find no candidate and every agent with room is compared.
+    rng = random.Random(1)
+    agents = [Agent("c{}".format(i), 1, 1) for i in range(100)]
+    agents += [Agent("u{}".format(i), rng.randint(1, 9)) for i in range(100)]
+    balances = {
+        a.agent_id: (1 if a.capacity else -1)
+        * (1 + Fraction(rng.randint(0, 10**11), rng.randint(10**11, 10**12)))
+        for a in agents
+    }
+    started = time.process_time()
+    order(agents, 400, balances)
+    assert time.process_time() - started < 0.6
 
 
 def test_balances_of_absent_agents_are_ignored():

@@ -29,7 +29,7 @@ Each agent has a balance: the number of tasks it is owed. A new agent starts at 
 
 "Share after limits" is the best achievable share already used for `excess_skew_ratio`. So **a limit you set creates no debt**: an agent held at its own `capacity` is not owed the difference later. Only rounding and turn order are repaid. Unassigned tasks create no debt.
 
-Balances are kept as exact fractions, with denominators capped at 10^12. An agent left out of a run, or at `capacity` 0, keeps its balance.
+Balances are kept as exact fractions, with denominators capped at 10^12. An agent left out of a run, or at `capacity` 0, keeps its balance. A balance or share above 10^12 in a log is refused. The sum used to shift balances is approximated only when its denominator passes 10^24, to keep large runs fast.
 
 ## Assignment with balances
 
@@ -51,7 +51,7 @@ A throwaway simulation of these rules showed:
 | Largest balance over up to 4,000 runs, with weights, limits and membership changing | 2.23 tasks |
 | Two teams taking turns in one log | 1.00 tasks |
 
-The second row is the main promise: splitting work into runs does not change who gets it. The balance figures are observed, not proved.
+The second row is the main promise: splitting work into runs does not change who gets it. The balance figures are observed, not proved, and are not a limit: if each one-task run is given two agents that are owed the same, the largest balance grows with the number of agents (2, 4 and 8 tasks with 8, 16 and 32 agents).
 
 ## The label
 

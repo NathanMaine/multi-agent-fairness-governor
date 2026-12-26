@@ -42,7 +42,7 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] Optional memory across runs (`--carry-over`)
 - [x] Input validation with one-line error messages
 - [x] Evidence log that records each run in full
-- [x] 386 tests, plus a share-bound search in `scripts/check_shares.py`
+- [x] 408 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
 - [ ] Continuous integration
 
@@ -265,7 +265,7 @@ python -m src allocate \
 
 This outputs an allocation map and fairness metrics to stdout, and a one-line summary to stderr.
 
-Exit codes: `0` for a completed run, including one that leaves tasks unassigned (a warning lists them); `1` for invalid input, a failed write, or a `--carry-over` log that is locked or cannot be read; `2` for bad command-line arguments, including an input path that does not exist, `--out` or `--log` naming the same file as an input or as each other, `--carry-over` without a regular-file `--log`, or `--out` naming its lock file.
+Exit codes: `0` for a completed run, including one that leaves tasks unassigned (a warning lists them); `1` for invalid input, a failed write, or a `--carry-over` log that is locked or cannot be read; `2` for bad command-line arguments, including an input path that does not exist, `--out` or `--log` naming the same file as an input or as each other, `--carry-over` without a regular-file `--log`, or an input or `--out` naming its lock file.
 
 ### Write output to a file
 
@@ -328,7 +328,7 @@ Falling behind: 'a' share by weight 10, after limits 2 over 2 runs
 
 With the option, each agent row also has `share_after_limits`, `owed_before` and `owed_after`, `metrics` has `runs_remembered`, and the log line has `carry_over`, `balances_before`, `balances_after` (exact fractions such as `"-2/3"`, for every agent ever seen) and a `run_digest` that also covers `balances_before`. The imbalance labels are not applied, because a run that repays an agent looks lopsided on its own.
 
-While it runs, the tool holds `evidence.jsonl.lock`. If the log's last line is cut off, a line cannot be read, or the lock already exists, it assigns nothing and says why in one line. A missing or empty log starts from zero and says so on standard error.
+While it runs, the tool holds `evidence.jsonl.lock`. If the log's last line is cut off, a line cannot be read or holds a balance or share above 10^12, or the lock already exists, it assigns nothing and says why in one line. A missing or empty log starts from zero and says so on standard error.
 
 ### Example output
 
@@ -464,6 +464,7 @@ See `SPEC.md` for detailed requirements.
 - Balances follow agent ids. A renamed agent starts at zero and its old balance stays in the log. Runs without the option are not counted.
 - The balances are trusted as written. Someone who edits the log can change who gets work.
 - A carry-over run reads the whole log, so it slows as the log grows.
+- With `--carry-over`, when limits leave no agent short of its share, every agent with room is compared for that task. Very large fleets can be slow: 5,000 agents and 10,000 tasks took 45 s in one test on a laptop.
 - A run that is killed can leave the `.lock` file behind. Remove it when no run is active.
 - Evidence lines hold every task id and grow with the batch.
 - The label can miss an idle agent that is owed one task, when no agent is owed more than one. The built-in allocator does not produce such a split.
@@ -472,7 +473,7 @@ See `SPEC.md` for detailed requirements.
 - Unquoted YAML ids are read by YAML number rules, so `007` comes out as `7` and `1:30` as `90`. Quote them.
 - After an interrupted write, the next evidence record lands on the same line as the partial one and cannot be parsed.
 - A JSON input saved with a UTF-8 byte order mark is rejected. Save it without one.
-- If whatever reads standard output stops early, for example `head` on a large result, the run exits `1` with no message and records no evidence.
+- If whatever reads standard output stops early, for example `head` on a large result, the run exits `1` with no message and records no evidence. A `--carry-over` run is then not remembered.
 - `--log ""` (for example from an unset shell variable) records no evidence and gives no message.
 - Only `--carry-over` runs take the lock. Other runs writing the same log at the same time are not held back.
 - Wait-time metrics (listed under Goals) and the `fair_share` strategy named in `SPEC.md` are not implemented.

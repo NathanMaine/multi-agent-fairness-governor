@@ -21,6 +21,7 @@ from src.models import Agent, AllocationMetrics
 
 WINDOW = 20  # Runs looked at, per agent, for the falling-behind rule.
 _PRECISION = 10**12  # Largest denominator a balance may have.
+_LARGEST = 10**12  # No balance or share of one run, both counted in tasks, is above this.
 # Bounded on purpose: Fraction("1e999999999") would take all the memory there is.
 _BALANCE = re.compile(r"-?[0-9]{1,40}(/[0-9]{1,40})?")
 
@@ -54,13 +55,16 @@ class Remembered:
 def _balance(value: object) -> Fraction:
     if not isinstance(value, str) or not _BALANCE.fullmatch(value):
         raise ValueError("a balance is not a fraction")
-    return Fraction(value)
+    balance = Fraction(value)
+    if abs(balance) > _LARGEST:
+        raise ValueError("a balance is out of range")
+    return balance
 
 
 def _share(value: object) -> Fraction:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("a share is not a number")
-    if not 0 <= value < math.inf:  # Also refuses NaN.
+    if not 0 <= value <= _LARGEST:  # Also refuses NaN and infinity.
         raise ValueError("a share is out of range")
     return Fraction(value).limit_denominator(_PRECISION)
 
@@ -174,7 +178,10 @@ def lock(log_path: str) -> Iterator[None]:
     path = lock_path(log_path)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except OSError as exc:
+        raise LockError(f"Could not lock {log_path}: {exc}") from exc
+    try:
+        handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
         raise LockError(
             f"Another run is using {log_path}, or a stopped run left {path}. "
@@ -185,4 +192,12 @@ def lock(log_path: str) -> Iterator[None]:
     try:
         yield
     finally:
-        os.remove(path)
+        # Remove only our own lock: it may have been removed by hand and taken again.
+        mine = os.fstat(handle)
+        try:
+            ours = os.path.samestat(os.stat(path), mine)
+        except FileNotFoundError:
+            ours = False
+        os.close(handle)
+        if ours:
+            os.remove(path)

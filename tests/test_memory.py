@@ -1,13 +1,14 @@
 """The evidence log as memory: balances, the falling-behind rule, labels and the lock."""
 
 import json
+import os
 import random
 from fractions import Fraction
 
 import pytest
 
 from src.allocator import allocate
-from src.memory import LockError, lock, read_history, remember
+from src.memory import LockError, lock, lock_path, read_history, remember
 from src.metrics import compute_metrics
 from src.models import Agent, PolicyConfig, Task
 
@@ -70,6 +71,10 @@ class TestBalances:
         _, result = carry(tmp_path / "log", agents, 10)
         assert result.balances_after == {"a": 0, "b": 0}
 
+    def test_balance_denominators_are_capped(self, tmp_path):
+        _, result = carry(tmp_path / "log", [Agent("a", 10**13), Agent("b")], 1)
+        assert all(value.denominator <= 10**12 for value in result.balances_after.values())
+
     def test_an_agent_left_out_keeps_its_balance(self, tmp_path):
         log = tmp_path / "log"
         carry(log, three(), 1)
@@ -100,6 +105,11 @@ class TestLabel:
         _, result = carry(log, agents, 10)
         assert result.label == "falling_behind"
         assert result.behind == [("a", 10.0, 2.0, 2)]
+
+    def test_a_share_moved_only_within_rounding_is_not_constrained(self, tmp_path):
+        # By weight each is due 1.5; the limit gives a 1 and b 2.
+        _, result = carry(tmp_path / "log", [Agent("a", capacity=1), Agent("b")], 3)
+        assert result.label == "balanced"
 
     def test_unfinished_work_outranks_falling_behind(self, tmp_path):
         log = tmp_path / "log"
@@ -175,6 +185,14 @@ class TestReadingTheLog:
         ('{"carry_over": true, "balances_after": {"a": 1}, "agents": []}\n', "Line 1"),
         ('{"carry_over": true, "balances_after": {}, "agents": [{"agent_id": "a", '
          '"weight_share": NaN, "share_after_limits": 1}]}\n', "Line 1"),
+        ('{"carry_over": true, "balances_after": {}, "agents": [{"agent_id": "a", '
+         '"weight_share": 1e308, "share_after_limits": 0}]}\n', "Line 1"),
+        ('{"carry_over": true, "balances_after": {}, "agents": [{"agent_id": "a", '
+         '"weight_share": 1, "share_after_limits": %d}]}\n' % 10**400, "Line 1"),
+        ('{"carry_over": true, "balances_after": {"a": "%s"}, "agents": []}\n' % ("9" * 40),
+         "Line 1"),
+        ('{"carry_over": true, "balances_after": {"a": "-1000000000001"}, "agents": []}\n',
+         "Line 1"),
     ])
     def test_a_log_that_cannot_be_trusted_is_refused(self, tmp_path, content, message):
         log = tmp_path / "log"
@@ -198,6 +216,35 @@ class TestLock:
                     pass
         with lock(log):
             pass
+
+    def test_a_lock_removed_by_hand_is_not_an_error(self, tmp_path):
+        log = str(tmp_path / "log")
+        with lock(log):
+            os.remove(lock_path(log))
+
+    def test_another_runs_lock_is_left_alone(self, tmp_path):
+        log = str(tmp_path / "log")
+        with lock(log):
+            os.remove(lock_path(log))  # Removed by hand, then taken by a second run.
+            (tmp_path / "log.lock").write_text("", encoding="utf-8")
+        assert (tmp_path / "log.lock").exists()
+
+    def test_a_log_reached_by_a_link_shares_its_lock(self, tmp_path):
+        target, link = tmp_path / "log", tmp_path / "link"
+        try:
+            os.symlink(str(target), str(link))
+        except (OSError, NotImplementedError):
+            pytest.skip("no symbolic links here")
+        with lock(str(target)):
+            with pytest.raises(LockError):
+                with lock(str(link)):
+                    pass
+
+    def test_a_folder_that_cannot_be_made_is_not_reported_as_in_use(self, tmp_path):
+        (tmp_path / "plain").write_text("", encoding="utf-8")
+        with pytest.raises(LockError, match="Could not lock"):
+            with lock(str(tmp_path / "plain" / "log")):
+                pass
 
     def test_the_lock_is_removed_when_the_run_fails(self, tmp_path):
         with pytest.raises(RuntimeError):

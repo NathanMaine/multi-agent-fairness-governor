@@ -4,7 +4,10 @@ import json
 import os
 
 import pytest
+from click.testing import CliRunner
 
+import src.cli
+from src.memory import lock_path
 from tests.test_cli import run_module
 
 AGENTS = [{"agent_id": "a"}, {"agent_id": "b"}, {"agent_id": "c"}]
@@ -104,6 +107,55 @@ class TestMemory:
         assert records(work)[1]["fairness_label"] == "falling_behind"
         assert "Falling behind: 'a' share by weight 10, after limits 2 over 2 runs\n" in proc.stderr
 
+    def test_the_digest_covers_what_was_owed(self, work):
+        plain = json.loads(carry(work).stdout)
+        (work / "seeded.jsonl").write_text(
+            '{"carry_over": true, "balances_after": {"a": "1/2", "b": "-1/2"}, "agents": []}\n',
+            encoding="utf-8",
+        )
+        seeded = json.loads(carry(work, log="seeded.jsonl").stdout)
+        assert seeded["allocation"] == plain["allocation"]
+        assert seeded["run_digest"] != plain["run_digest"]
+
+    def test_a_long_falling_behind_list_is_cut(self, work):
+        agents = [{"agent_id": "c%d" % i, "capacity": 1} for i in range(12)]
+        (work / "agents.json").write_text(json.dumps(agents + [{"agent_id": "f"}]), encoding="utf-8")
+        (work / "tasks.json").write_text(
+            json.dumps([{"task_id": i} for i in range(130)]), encoding="utf-8"
+        )
+        carry(work)
+        lines = carry(work).stderr.splitlines()
+        line = [x for x in lines if x.startswith("Falling behind")][0]
+        assert line.count("share by weight") == 10
+        assert line.endswith("; and 2 more")
+
+    def test_the_lock_is_held_until_the_record_is_written(self, work, monkeypatch):
+        log = str(work / "log.jsonl")
+        held = []
+        append = src.cli.append_evidence
+
+        def spy(entry, path):
+            held.append(os.path.exists(lock_path(log)))
+            append(entry, path)
+
+        monkeypatch.setattr(src.cli, "append_evidence", spy)
+        result = CliRunner().invoke(src.cli.cli, [
+            "allocate", "--tasks", str(work / "tasks.json"), "--agents", str(work / "agents.json"),
+            "--policy", "fixtures/policy.json", "--log", log, "--carry-over",
+        ])
+        assert result.exit_code == 0, result.output
+        assert held == [True]
+
+    @pytest.mark.skipif(
+        not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a file that cannot be written"
+    )
+    def test_a_record_that_cannot_be_written_is_reported_as_forgotten(self, work):
+        carry(work)
+        (work / "log.jsonl").chmod(0o444)
+        proc = allocate(work, "--carry-over")
+        assert proc.returncode == 1
+        assert "This run is not remembered." in proc.stderr
+
     def test_saved_output_matches_its_line(self, work):
         out = work / "out.json"
         carry(work, "--out", str(out))
@@ -133,6 +185,27 @@ class TestUsage:
         assert proc.returncode == 2
         assert "lock" in proc.stderr
         assert not (work / "log.jsonl").exists()
+
+    def test_out_must_not_be_the_lock_file_in_other_letter_case(self, work):
+        if not (work / "TASKS.JSON").exists():
+            pytest.skip("file names are case sensitive here")
+        proc = allocate(work, "--carry-over", "--out", str(work / "LOG.JSONL.LOCK"))
+        assert proc.returncode == 2, proc.stderr
+        assert "lock" in proc.stderr
+        assert proc.stdout == ""
+        assert not (work / "log.jsonl").exists()
+        assert not (work / "log.jsonl.lock").exists()
+
+    def test_an_input_must_not_be_the_lock_file(self, work):
+        tasks = work / "log.jsonl.lock"
+        tasks.write_text('[{"task_id": "t"}]', encoding="utf-8")
+        proc = run_module(
+            "allocate", "--tasks", str(tasks), "--agents", str(work / "agents.json"),
+            "--policy", "fixtures/policy.json", "--log", str(work / "log.jsonl"), "--carry-over",
+        )
+        assert proc.returncode == 2
+        assert "--tasks names the lock file" in proc.stderr
+        assert tasks.exists()
 
 
 class TestUntrustworthyLog:

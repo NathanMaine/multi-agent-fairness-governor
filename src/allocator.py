@@ -30,6 +30,10 @@ from typing import Dict, List, Optional, Tuple
 
 from src.models import Agent, AllocationDecision, PolicyConfig, Task, PRIORITY_ORDER
 
+# Adding many balances can give a denominator of thousands of digits, which every
+# later comparison would carry. The sum is exact up to this and off by less beyond it.
+_SUM_PRECISION = 10**24
+
 
 def _sort_tasks(tasks: List[Task], respect_priority: bool) -> List[Task]:
     """Return tasks sorted by priority when enabled, preserving input order otherwise."""
@@ -46,6 +50,7 @@ def _shifted(
     if not balances or not usable:
         return shifted
     total = sum((balances.get(agents[i].agent_id, Fraction(0)) for i in usable), Fraction(0))
+    total = total.limit_denominator(_SUM_PRECISION)
     weight = sum(agents[i].weight for i in usable)
     for i in usable:
         shifted[i] = balances.get(agents[i].agent_id, Fraction(0)) - total * agents[i].weight / weight
