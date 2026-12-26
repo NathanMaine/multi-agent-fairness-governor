@@ -6,7 +6,7 @@ allocation decisions, metrics, and evidence entries.
 
 import math
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Dict, List, Optional
 
 
 # Valid priority levels, ordered from highest to lowest.
@@ -126,7 +126,7 @@ class AllocationMetrics:
     unassigned_tasks: list = field(default_factory=list)
     weighted_skew_ratio: float = 1.0
     excess_skew_ratio: float = 1.0
-    agents: list = field(default_factory=list)  # AgentShare rows, in agent order.
+    agents: List[AgentShare] = field(default_factory=list)  # In agent order.
 
 
 @dataclass
@@ -144,7 +144,7 @@ class EvidenceEntry:
     weighted_skew_ratio: float = 1.0
     excess_skew_ratio: float = 1.0
     run_digest: str = ""
-    policy: dict = field(default_factory=dict)
-    agents: list = field(default_factory=list)  # One dict per AgentShare.
-    tasks: list = field(default_factory=list)  # [task_id, priority], in file order.
-    assignments: list = field(default_factory=list)  # [task_id, agent_id], as assigned.
+    policy: Dict[str, object] = field(default_factory=dict)
+    agents: List[Dict[str, object]] = field(default_factory=list)  # One per AgentShare.
+    tasks: List[List[str]] = field(default_factory=list)  # [task_id, priority], in file order.
+    assignments: List[List[str]] = field(default_factory=list)  # [task_id, agent_id], as assigned.

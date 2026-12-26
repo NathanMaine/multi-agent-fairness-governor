@@ -13,7 +13,7 @@ import math
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Sequence
+from typing import Dict, List, Sequence
 
 from src.models import Agent, AllocationDecision, AllocationMetrics, EvidenceEntry, PolicyConfig, Task
 
@@ -21,11 +21,11 @@ ALLOCATOR_VERSION = 1  # Raise when the same inputs can be assigned differently.
 SCHEMA_VERSION = 2  # Lines without this field are version 1.
 
 
-def policy_record(policy: PolicyConfig) -> dict:
+def policy_record(policy: PolicyConfig) -> Dict[str, object]:
     """Return the policy settings in a form that is always valid JSON."""
-    settings = asdict(policy)
-    if not math.isfinite(settings["max_skew_ratio"]):
-        settings["max_skew_ratio"] = str(settings["max_skew_ratio"])
+    settings: Dict[str, object] = asdict(policy)
+    if not math.isfinite(policy.max_skew_ratio):
+        settings["max_skew_ratio"] = str(policy.max_skew_ratio)
     return settings
 
 
