@@ -231,7 +231,7 @@ class TestInterleavedWeights:
 
 
 def test_allocator_output_is_always_a_best_achievable_split():
-    """Holds with and without capacity limits, so the CLI label stays ``balanced``."""
+    """Holds with and without capacity limits, so the CLI never reports an imbalance."""
     rng = random.Random(9)
     for _ in range(2000):
         agents = [

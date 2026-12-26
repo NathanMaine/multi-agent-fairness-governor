@@ -102,6 +102,19 @@ class AllocationDecision:
 
 
 @dataclass
+class AgentShare:
+    """What one agent was due by weight, what it got, and whether it was full."""
+
+    agent_id: str
+    weight: int
+    capacity: Optional[int]
+    weight_share: float
+    assigned: int
+    at_capacity: bool
+    result: str  # on_share, above_share, capped or below_share
+
+
+@dataclass
 class AllocationMetrics:
     """Fairness metrics for a completed allocation run."""
 
@@ -113,6 +126,7 @@ class AllocationMetrics:
     unassigned_tasks: list = field(default_factory=list)
     weighted_skew_ratio: float = 1.0
     excess_skew_ratio: float = 1.0
+    agents: list = field(default_factory=list)  # AgentShare rows, in agent order.
 
 
 @dataclass

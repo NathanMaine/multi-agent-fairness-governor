@@ -8,9 +8,9 @@ distance from the best achievable split, with the policy's max_skew_ratio.
 import math
 import sys
 from fractions import Fraction
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from src.models import Agent, AllocationDecision, AllocationMetrics, PolicyConfig
+from src.models import Agent, AgentShare, AllocationDecision, AllocationMetrics, PolicyConfig
 
 
 def compute_metrics(
@@ -51,7 +51,7 @@ def compute_metrics(
             max_tasks=0,
             min_tasks=0,
             skew_ratio=1.0,
-            fairness_label="balanced",
+            fairness_label="incomplete" if unassigned else "balanced",
             unassigned_tasks=unassigned or [],
         )
 
@@ -64,7 +64,14 @@ def compute_metrics(
 
     excess_skew = _excess_skew(task_count_per_agent, agents)
 
+    rows, bent_by_capacity = _agent_shares(len(decisions), task_count_per_agent, agents)
+    # An avoidable imbalance outranks unfinished work, which outranks a bent split.
     fairness_label = _derive_label(excess_skew, policy.max_skew_ratio)
+    if fairness_label == "balanced":
+        if unassigned:
+            fairness_label = "incomplete"
+        elif bent_by_capacity:
+            fairness_label = "constrained"
 
     return AllocationMetrics(
         task_count_per_agent=task_count_per_agent,
@@ -73,6 +80,7 @@ def compute_metrics(
         skew_ratio=round(skew_ratio, 4),
         fairness_label=fairness_label,
         unassigned_tasks=unassigned or [],
+        agents=rows,
         weighted_skew_ratio=round(weighted_skew, 4),
         excess_skew_ratio=round(excess_skew, 4),
     )
@@ -142,6 +150,41 @@ def _excess_skew(counts: Dict[str, int], agents: List[Agent]) -> float:
             loads.append(Fraction(count + 1))
     lowest = min(Fraction(1), min(loads))  # Excess shared by every agent must not cancel out.
     return float(max(loads) / max(lowest, Fraction(1, largest_target)))
+
+
+def _agent_shares(
+    total: int, counts: Dict[str, int], agents: List[Agent]
+) -> Tuple[List[AgentShare], bool]:
+    """Compare each agent's count with its share by weight alone.
+
+    Also returns whether capacity bent the split: an agent is off its share,
+    rounded down or up, and some agent's capacity is below its share.
+    """
+    weight_sum = sum(a.weight for a in agents)
+    rows: List[AgentShare] = []
+    off_share = limited = False
+    for agent in agents:
+        share = Fraction(total * agent.weight, weight_sum)
+        assigned = counts[agent.agent_id]
+        at_capacity = agent.capacity is not None and assigned >= agent.capacity
+        if assigned > math.ceil(share):
+            result = "above_share"
+        elif assigned >= math.floor(share):
+            result = "on_share"
+        else:
+            result = "capped" if at_capacity else "below_share"
+        off_share = off_share or result != "on_share"
+        limited = limited or (agent.capacity is not None and agent.capacity < share)
+        rows.append(AgentShare(
+            agent_id=agent.agent_id,
+            weight=agent.weight,
+            capacity=agent.capacity,
+            weight_share=float(share),
+            assigned=assigned,
+            at_capacity=at_capacity,
+            result=result,
+        ))
+    return rows, off_share and limited
 
 
 def _derive_label(skew_ratio: float, max_skew_ratio: float) -> str:

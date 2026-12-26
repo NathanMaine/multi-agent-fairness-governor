@@ -95,7 +95,7 @@ def test_tasks_over_capacity_are_listed_and_warned(tmp_path):
     assert result["metrics"]["unassigned_tasks"] == ["t6", "t4"]
     assert proc.stderr == (
         "\nSummary: 4 of 6 tasks allocated to 3 agents "
-        "(strategy=weighted_round_robin, fairness=balanced, "
+        "(strategy=weighted_round_robin, fairness=incomplete, "
         "skew=2.0, weighted_skew=1.0, excess_skew=1.0)\n"
         "Warning: 2 task(s) could not be assigned: ['t6', 't4']\n"
     )
