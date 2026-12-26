@@ -15,11 +15,18 @@ Algorithm
    capped agent cannot take is spread over the others by weight.  With equal
    weights this is plain round-robin.
 3. If every agent is at capacity, the task is marked as unassigned.
+
+Balances from earlier runs (the tasks each agent is owed) may be passed in.
+Those of the agents that can work are first shifted to sum to zero, by weight.
+An agent is then a candidate while ``balance + share - assigned`` is above zero,
+and the smallest ``(assigned + 1 - balance) / weight`` wins. If limits leave no
+candidate, the agent with room and the largest ``balance + share - assigned``
+takes the task. With every balance at zero these are the rules above.
 """
 
 import heapq
 from fractions import Fraction
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from src.models import Agent, AllocationDecision, PolicyConfig, Task, PRIORITY_ORDER
 
@@ -31,10 +38,25 @@ def _sort_tasks(tasks: List[Task], respect_priority: bool) -> List[Task]:
     return sorted(tasks, key=lambda t: PRIORITY_ORDER.get(t.priority, 99))
 
 
+def _shifted(
+    agents: List[Agent], usable: List[int], balances: Optional[Dict[str, Fraction]]
+) -> List[Fraction]:
+    """Return each agent's balance, shifted so the usable ones sum to zero by weight."""
+    shifted = [Fraction(0)] * len(agents)
+    if not balances or not usable:
+        return shifted
+    total = sum((balances.get(agents[i].agent_id, Fraction(0)) for i in usable), Fraction(0))
+    weight = sum(agents[i].weight for i in usable)
+    for i in usable:
+        shifted[i] = balances.get(agents[i].agent_id, Fraction(0)) - total * agents[i].weight / weight
+    return shifted
+
+
 def allocate(
     tasks: List[Task],
     agents: List[Agent],
     policy: PolicyConfig,
+    balances: Optional[Dict[str, Fraction]] = None,
 ) -> Tuple[List[AllocationDecision], List[str]]:
     """Assign tasks to agents in proportion to their weights.
 
@@ -43,7 +65,8 @@ def allocate(
     At each turn every agent's share is ``min(capacity, level * weight)``, where
     ``level`` is the value that makes the shares add up to the tasks handed out.
     ``level`` only rises, so an agent that becomes a candidate stays one until
-    it is chosen, and each task costs O(log agents).
+    it is chosen, and each task costs O(log agents). Only a task for which
+    limits leave no candidate, possible with ``balances``, scans every agent.
     """
     counts = [0] * len(agents)
     usable = [i for i, a in enumerate(agents) if a.capacity != 0]
@@ -57,8 +80,19 @@ def allocate(
     held_at_capacity = 0  # Total share of the agents whose share cannot.
     reached = 0  # How many entries of ``capped`` that total covers.
 
-    waiting = [(Fraction(0), i) for i in usable]  # (assigned / weight, index)
-    ready: List[Tuple[Fraction, int]] = []  # ((assigned + 1) / weight, index)
+    owed = _shifted(agents, usable, balances)
+
+    def can_become_candidate(i: int) -> bool:
+        capacity = agents[i].capacity
+        return capacity is None or (counts[i] < capacity and counts[i] - owed[i] < capacity)
+
+    # Each entry ends with the count it was made at; a later assignment voids it.
+    waiting = [
+        ((counts[i] - owed[i]) / agents[i].weight, i, counts[i])
+        for i in usable if can_become_candidate(i)
+    ]  # ((assigned - balance) / weight, index, assigned)
+    heapq.heapify(waiting)
+    ready: List[Tuple[Fraction, int, int]] = []  # ((assigned + 1 - balance) / weight, ...)
 
     decisions: List[AllocationDecision] = []
     unassigned: List[str] = []
@@ -79,15 +113,34 @@ def allocate(
         level = Fraction(turn - held_at_capacity, open_weight)
 
         while waiting and waiting[0][0] < level:
-            _, i = heapq.heappop(waiting)
-            heapq.heappush(ready, (Fraction(counts[i] + 1, agents[i].weight), i))
+            _, i, made_at = heapq.heappop(waiting)
+            if made_at == counts[i]:
+                key = (counts[i] + 1 - owed[i]) / agents[i].weight
+                heapq.heappush(ready, (key, i, counts[i]))
+        while ready and ready[0][2] != counts[ready[0][1]]:
+            heapq.heappop(ready)
 
-        # Shares add up to ``turn`` and only ``turn - 1`` tasks are out, so one agent is short.
-        _, index = heapq.heappop(ready)
+        if ready:
+            index = heapq.heappop(ready)[1]
+        else:
+            # Without balances one agent is always short: shares add up to ``turn``
+            # and only ``turn - 1`` tasks are out. With them, limits can leave none.
+            def shortfall(i: int) -> Fraction:
+                share = level * agents[i].weight
+                if agents[i].capacity is not None:
+                    share = min(share, Fraction(agents[i].capacity))
+                return owed[i] + share - counts[i]
+
+            index = min(
+                (i for i in usable if agents[i].capacity is None or counts[i] < agents[i].capacity),
+                key=lambda i: (-shortfall(i), i),
+            )
+
         agent = agents[index]
         decisions.append(AllocationDecision(task_id=task.task_id, agent_id=agent.agent_id))
         counts[index] += 1
-        if agent.capacity is None or counts[index] < agent.capacity:
-            heapq.heappush(waiting, (Fraction(counts[index], agent.weight), index))
+        if can_become_candidate(index):
+            key = (counts[index] - owed[index]) / agent.weight
+            heapq.heappush(waiting, (key, index, counts[index]))
 
     return decisions, unassigned
