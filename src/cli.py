@@ -95,7 +95,7 @@ def allocate(
 
     # The lock is held from reading the balances until the new ones are recorded.
     try:
-        with lock(log) if carry_over else nullcontext():
+        with lock(log) if carry_over and log else nullcontext():
             _run(task_list, agent_list, policy_cfg, log, out, carry_over)
     except LockError as exc:
         raise _error(str(exc)) from exc
@@ -111,7 +111,7 @@ def _run(
 ) -> None:
     """Allocate, report and record one run."""
     history = None
-    if carry_over:
+    if carry_over and log:
         try:
             history = read_history(log)
         except (ValueError, OSError) as exc:

@@ -127,14 +127,16 @@ def allocate(
             # and only ``turn - 1`` tasks are out. With them, limits can leave none.
             def shortfall(i: int) -> Fraction:
                 share = level * agents[i].weight
-                if agents[i].capacity is not None:
-                    share = min(share, Fraction(agents[i].capacity))
+                capacity = agents[i].capacity
+                if capacity is not None:
+                    share = min(share, Fraction(capacity))
                 return owed[i] + share - counts[i]
 
-            index = min(
-                (i for i in usable if agents[i].capacity is None or counts[i] < agents[i].capacity),
-                key=lambda i: (-shortfall(i), i),
-            )
+            def has_room(i: int) -> bool:
+                capacity = agents[i].capacity
+                return capacity is None or counts[i] < capacity
+
+            index = min(filter(has_room, usable), key=lambda i: (-shortfall(i), i))
 
         agent = agents[index]
         decisions.append(AllocationDecision(task_id=task.task_id, agent_id=agent.agent_id))
