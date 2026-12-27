@@ -4,9 +4,10 @@ All paths are relative to the repository root.
 
 ## 1. Snapshot Metadata
 
-- **Timestamp (UTC) and branch:** 2026-12-27T17:35Z, local branch `docs/pause-handoff` (no upstream, not pushed)
-- **HEAD:** one documentation commit on top of `95db47a` "fix: address the review of carry-over memory". `git log -1` shows it. All code is as at `95db47a`.
-- **Refs:** `main`, `docs/demo-showcase` and both of them on GitHub are at `95db47a`. No stashes, no tags.
+- **Timestamp (UTC) and branch:** 2026-12-27T17:45Z, branch `docs/pause-handoff`
+- **HEAD:** two documentation commits on top of `95db47a` "fix: address the review of carry-over memory". `git log -3` shows them. All code is as at `95db47a`.
+- **Remotes:** `forgejo` is the private self-hosted server and the source of truth. All three branches were pushed there and track it, and `remote.pushDefault` is `forgejo`. `origin` is GitHub, downstream only.
+- **Refs:** `main` and `docs/demo-showcase` are at `95db47a` on both remotes. `docs/pause-handoff` is on `forgejo` only. No stashes, no tags.
 - **Working tree:** dirty only because of `.DS_Store`, a macOS Finder file that git does not ignore. It is not project work.
 
 The documentation commit holds `HANDOFF_STATE.md` and the pause-time corrections to `README.md`, `SPEC.md`, `PLAN.md`, `TASKS.md`, `AUDIT_AND_PLAN.md` and the four files under `docs/superpowers/`. It is on its own branch so that `main` stays identical to GitHub.
@@ -90,12 +91,12 @@ None. The CLI needs no environment variables, `.env` keys, ports, databases, net
 
 ## 4. Known Blockers, Risks and Traps
 
-No failing tests. Publishing is blocked:
+No failing tests. Publishing to GitHub is blocked:
 
 ### Remote sync and publication gate (2026-12-27)
 
-- **The canonical remote does not exist.** The owner's rule is that the self-hosted Git server is the source of truth and GitHub is downstream only. That server answered "cannot find repository" for this project, and no remote for it is configured. `origin` is GitHub, and `main` and `docs/demo-showcase` track it, so a plain `git push` or `git pull` goes to GitHub. Nothing may be pushed to GitHub before it has landed on the canonical server.
-- **Leak gate: blocked.** Commit author and committer headers carry a personal email address: all 45 commits on GitHub, where the repository is public, and the new local documentation commit. Removing it means rewriting history and force pushing, which was not done.
+- **Order of publication.** `forgejo` is the source of truth and GitHub is downstream only. Nothing may be pushed to GitHub before it is on `forgejo`, and never pull from GitHub into this repository unattended.
+- **Leak gate: blocked.** Commit author and committer headers carry a personal email address: all 45 commits on GitHub, where the repository is public, and the documentation commits. Removing it means rewriting history and force pushing, which was not done.
 - **Otherwise clean** across 228 text versions and 32 binary versions of files, 45 commit messages and the uncommitted files: no tokens, keys, passwords, webhooks, private IP addresses, home paths, mount paths or secret files. The 21 media versions that exist only in history passed OCR or were compiled Python caches (below). `gitleaks` and `trufflehog` were not installed.
 - **Expected, not findings:** the owner's name in `LICENSE` and `DISCLAIMER.md`; a made-up hostname in `tests/test_demo_leakscan.py`; an automated co-author address in commit messages.
 - **Clutter in history:** commit `bb69d99` added 15 `.pyc` files that embed only a temporary build path.
@@ -124,7 +125,7 @@ No failing tests. Publishing is blocked:
 - **The privacy check reads untracked files.** A virtual environment or scratch file inside the repository can fail it.
 - **`docs/demo/` is written only by `python -m scripts.demo.run_demo_capture`.** Its media shows older output than the current tool.
 - **The parent directory of this repository is a separate, older clone.** Check `git rev-parse --show-toplevel` before committing.
-- **The repository is public.** A commit is published when pushed. Keep names, local paths, host names and addresses out of tracked files.
+- **The GitHub repository is public.** A commit pushed there is published. Keep names, local paths, host names and addresses out of tracked files.
 - **Ask before anything leaves the machine** (push, pull request, branch deletion). One approval covers one action.
 - **House style:** test first, small diffs, no em dashes in prose, comments or strings. Get a design approved before building a feature.
 
@@ -142,9 +143,8 @@ No failing tests. Publishing is blocked:
     ```
 
 - [ ] **P1:** once approved, build `verify` test first on a new local branch. Update `README.md`, `SPEC.md` and `AUDIT_AND_PLAN.md`. Proof: `python3 -m pytest tests/ -q` and `python3 -m scripts.check_shares`.
-- [ ] **P1:** ask the owner to create a private repository for this project on the canonical server. Then add it as a remote, push `main`, `docs/demo-showcase` and `docs/pause-handoff` with approval, and make it the upstream. Proof: `git rev-list --left-right --count main...<remote>/main` prints `0 0`.
 - [ ] **P1:** ask whether the personal email in public history is acceptable, and whether later commits should use GitHub's private address.
-- [ ] **P1:** ask whether `docs/pause-handoff` should be merged into `main`. `HANDOFF_STATE.md` becomes public if it reaches GitHub.
+- [ ] **P1:** ask whether `docs/pause-handoff` should be merged into `main`. It would then be published if `main` were pushed to GitHub.
 - [ ] **P1:** ask whether to fix S-05 (start a new line when the log does not end with one) before or with `verify`. Proof: a truncated-log test that fails first.
 - [ ] **P2:** record the demo media again; then `python3 -m scripts.demo.verify`.
 - [ ] **P2:** add the `.gitignore` patterns listed in section 4, fix F-14, add CI.
@@ -161,8 +161,8 @@ Then verify the baseline before changing anything:
   git log -n 3 --oneline
   python3 -m pytest tests/ -q
 Compare with sections 1 and 3 of HANDOFF_STATE.md and tell me about any difference.
-You should be on branch docs/pause-handoff. Do not push anything: see the
-publication gate in section 4.
+You should be on branch docs/pause-handoff. The forgejo remote is the source of
+truth. Never push to origin (GitHub): see the publication gate in section 4.
 
 Then start Task #1 in section 5: write the design for the verify command.
 Stop for my approval of the design before writing product code.
