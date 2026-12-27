@@ -4,13 +4,13 @@ All paths are relative to the repository root.
 
 ## 1. Snapshot Metadata
 
-- **Timestamp (UTC) and branch:** 2026-12-27T17:45Z, branch `docs/pause-handoff`
-- **HEAD:** two documentation commits on top of `95db47a` "fix: address the review of carry-over memory". `git log -3` shows them. All code is as at `95db47a`.
-- **Remotes:** `forgejo` is the private self-hosted server and the source of truth. All three branches were pushed there and track it, and `remote.pushDefault` is `forgejo`. `origin` is GitHub, downstream only.
-- **Refs:** `main` and `docs/demo-showcase` are at `95db47a` on both remotes. `docs/pause-handoff` is on `forgejo` only. No stashes, no tags.
+- **Timestamp (UTC) and branch:** 2026-12-27T17:49Z, branch `main`
+- **HEAD:** documentation commits on top of `95db47a` "fix: address the review of carry-over memory". `git log -4` shows them. All code is as at `95db47a`.
+- **Remotes:** `forgejo` is the private self-hosted server and the source of truth. Local branches track it and `remote.pushDefault` is `forgejo`. `origin` is GitHub, a downstream public copy of `main`.
+- **Refs:** `main` is the same commit locally, on `forgejo` and on `origin`. `docs/demo-showcase` is at `95db47a` on both. `docs/pause-handoff` is on `forgejo` only. No stashes, no tags.
 - **Working tree:** dirty only because of `.DS_Store`, a macOS Finder file that git does not ignore. It is not project work.
 
-The documentation commit holds `HANDOFF_STATE.md` and the pause-time corrections to `README.md`, `SPEC.md`, `PLAN.md`, `TASKS.md`, `AUDIT_AND_PLAN.md` and the four files under `docs/superpowers/`. It is on its own branch so that `main` stays identical to GitHub.
+The documentation commits hold `HANDOFF_STATE.md` and the pause-time corrections to `README.md`, `SPEC.md`, `PLAN.md`, `TASKS.md`, `AUDIT_AND_PLAN.md` and the four files under `docs/superpowers/`.
 
 ## 2. Executive State (Where We Left Off)
 
@@ -91,17 +91,16 @@ None. The CLI needs no environment variables, `.env` keys, ports, databases, net
 
 ## 4. Known Blockers, Risks and Traps
 
-No failing tests. Publishing to GitHub is blocked:
+No failing tests and no blockers.
 
-### Remote sync and publication gate (2026-12-27)
+### Remote sync and publication (2026-12-27)
 
-- **Order of publication.** `forgejo` is the source of truth and GitHub is downstream only. Nothing may be pushed to GitHub before it is on `forgejo`, and never pull from GitHub into this repository unattended.
-- **Leak gate: blocked.** Commit author and committer headers carry a personal email address: all 45 commits on GitHub, where the repository is public, and the documentation commits. Removing it means rewriting history and force pushing, which was not done.
-- **Otherwise clean** across 228 text versions and 32 binary versions of files, 45 commit messages and the uncommitted files: no tokens, keys, passwords, webhooks, private IP addresses, home paths, mount paths or secret files. The 21 media versions that exist only in history passed OCR or were compiled Python caches (below). `gitleaks` and `trufflehog` were not installed.
+- **Order of publication.** `forgejo` is the source of truth and GitHub is downstream only. Nothing may be pushed to GitHub before it is on `forgejo`, and never pull from GitHub into this repository unattended. Push with `git push forgejo main` first, then `git push origin main`.
+- **Publication to GitHub:** approved by the owner on 2026-12-27 for `main`, after a leak audit of all history. Each later push needs its own approval.
+- **Audit result:** no tokens, keys, passwords, webhooks, private IP addresses, home paths, mount paths or secret files. The one point raised, commit author metadata, was already public. `gitleaks` and `trufflehog` were not installed.
 - **Expected, not findings:** the owner's name in `LICENSE` and `DISCLAIMER.md`; a made-up hostname in `tests/test_demo_leakscan.py`; an automated co-author address in commit messages.
 - **Clutter in history:** commit `bb69d99` added 15 `.pyc` files that embed only a temporary build path.
 - **`.gitignore` gaps:** `.env*`, `*.pem`, `*.key`, `*.sqlite*`, `*.db`, `.vscode/`, `.idea/` and `.DS_Store` are not ignored.
-- **The instructions for this pass arrived cut off** during the third phase, so any later phase (including the GitHub push) was not followed.
 
 ### Open defects (details: `AUDIT_AND_PLAN.md` section 29)
 
@@ -143,8 +142,7 @@ No failing tests. Publishing to GitHub is blocked:
     ```
 
 - [ ] **P1:** once approved, build `verify` test first on a new local branch. Update `README.md`, `SPEC.md` and `AUDIT_AND_PLAN.md`. Proof: `python3 -m pytest tests/ -q` and `python3 -m scripts.check_shares`.
-- [ ] **P1:** ask whether the personal email in public history is acceptable, and whether later commits should use GitHub's private address.
-- [ ] **P1:** ask whether `docs/pause-handoff` should be merged into `main`. It would then be published if `main` were pushed to GitHub.
+- [ ] **P1:** ask whether later commits should use GitHub's private email address.
 - [ ] **P1:** ask whether to fix S-05 (start a new line when the log does not end with one) before or with `verify`. Proof: a truncated-log test that fails first.
 - [ ] **P2:** record the demo media again; then `python3 -m scripts.demo.verify`.
 - [ ] **P2:** add the `.gitignore` patterns listed in section 4, fix F-14, add CI.
@@ -161,8 +159,8 @@ Then verify the baseline before changing anything:
   git log -n 3 --oneline
   python3 -m pytest tests/ -q
 Compare with sections 1 and 3 of HANDOFF_STATE.md and tell me about any difference.
-You should be on branch docs/pause-handoff. The forgejo remote is the source of
-truth. Never push to origin (GitHub): see the publication gate in section 4.
+You should be on branch main. The forgejo remote is the source of truth and
+origin (GitHub) is a downstream copy: see section 4.
 
 Then start Task #1 in section 5: write the design for the verify command.
 Stop for my approval of the design before writing product code.
