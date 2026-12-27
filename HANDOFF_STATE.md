@@ -121,7 +121,6 @@ First: `git switch feat/verify-command`.
   - **Proof:** `python3 -m pytest tests/test_verify.py -q` passes, then the whole suite on Python 3.12 and 3.8.
 - [ ] **P0:** plan tasks 3 and 4: the command line, documentation, independent review.
 - [ ] **P1:** settle one change to the approved design. It says that after an unreadable line, later carry-over lines are replayed for assignments only. Proposed: compare every field except the label, and skip the chain check. Those lines still count as not checked.
-- [ ] **P1:** ask whether later commits should use GitHub's private email address.
 - [ ] **P1:** ask whether to fix S-05 (start a new line when the log does not end with one). Proof: a truncated-log test that fails first.
 - [ ] **P2:** record the demo media again; then `python3 -m scripts.demo.verify`.
 - [ ] **P2:** add the `.gitignore` patterns listed in section 4, fix F-14, add CI.
