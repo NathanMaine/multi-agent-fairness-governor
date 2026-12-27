@@ -44,7 +44,7 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] Evidence log that records each run in full
 - [x] 408 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
-- [ ] A command that checks a logged run (not designed yet)
+- [ ] A command that checks a logged run (designed, not yet available)
 - [ ] Continuous integration
 
 Work is paused. [`HANDOFF_STATE.md`](HANDOFF_STATE.md) says where to resume.
