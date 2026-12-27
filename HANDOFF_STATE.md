@@ -4,17 +4,16 @@ All paths are relative to the repository root.
 
 ## 1. Snapshot Metadata
 
-- **Timestamp (UTC) and branch:** 2026-12-27T17:49Z, branch `main`
-- **HEAD:** documentation commits on top of `95db47a` "fix: address the review of carry-over memory". `git log -4` shows them. All code is as at `95db47a`.
+- **Timestamp (UTC):** 2026-12-27T18:15Z. End of the working day.
+- **`main`:** documentation commits on top of `95db47a` "fix: address the review of carry-over memory". All code on `main` is as at `95db47a`.
+- **`feat/verify-command`:** step 3 in progress, ahead of `main`. On `forgejo` only, not on GitHub.
 - **Remotes:** `forgejo` is the private self-hosted server and the source of truth. Local branches track it and `remote.pushDefault` is `forgejo`. `origin` is GitHub, a downstream public copy of `main`.
-- **Refs:** `main` is the same commit locally, on `forgejo` and on `origin`. `docs/demo-showcase` is at `95db47a` on both. `docs/pause-handoff` is on `forgejo` only. No stashes, no tags.
+- **Other refs:** `docs/demo-showcase` is at `95db47a` on both remotes. `docs/pause-handoff` is on `forgejo` only. No stashes, no tags.
 - **Working tree:** dirty only because of `.DS_Store`, a macOS Finder file that git does not ignore. It is not project work.
-
-The documentation commits hold `HANDOFF_STATE.md` and the pause-time corrections to `README.md`, `SPEC.md`, `PLAN.md`, `TASKS.md`, `AUDIT_AND_PLAN.md` and the four files under `docs/superpowers/`.
 
 ## 2. Executive State (Where We Left Off)
 
-The plan after the audits has three steps. Steps 1 and 2 are done. Step 3 has not started as a file.
+The plan after the audits has three steps. Steps 1 and 2 are done. Step 3, a `verify` command, is designed and approved, and about a quarter built: the refactor is done, the tests for the checker are written, the checker is not.
 
 ### Completed and verified
 
@@ -25,36 +24,21 @@ The plan after the audits has three steps. Steps 1 and 2 are done. Step 3 has no
 - **Demo capture and privacy check** (`scripts/demo/`): `tests/test_demo_*.py`.
 - **README example output** matched the live command exactly.
 
-### In flight / paused mid-stream
+### In flight: step 3, on `feat/verify-command`
 
-No code is half-built. Nothing is stubbed.
+The design and plan are on that branch, not on `main`:
 
-**Step 3, a `verify` command:** the owner asked for its design. No design file exists yet. Only research was done. The findings below are inputs to the design, not approved decisions.
+- `docs/superpowers/specs/2026-12-27-verify-command-design.md`: approved by the owner on 2026-12-27, with its three decisions as proposed (exit 3 for lines that cannot be checked, fail a log that starts with balances, include `--digest`).
+- `docs/superpowers/plans/2026-12-27-verify-command.md`: four tasks, with notes for the next one.
 
-What the research established (throwaway script, not in the repository):
-
-| Question | Result |
+| Plan task | State |
 |---|---|
-| 1,500 log lines written by the code at `077f8f9`, replayed by `95db47a` | Every field except `timestamp` identical |
-| 1,500 `--carry-over` lines written and replayed by `95db47a` | Every field except `timestamp` identical; each `balances_before` equalled the previous line's `balances_after` |
-| Can one carry-over line be checked alone? | Assignments and balances, yes. The label, no: all 394 `falling_behind` lines came out differently without the earlier lines |
+| 1. One path from inputs to a record (`src/run.py`) | Done. 408 tests pass with no test edited, and 5,292 random runs gave output and records identical to the code before it |
+| 2. Checker (`src/verify.py`) | `tests/test_verify.py` and the two released-log fixtures in `tests/data/` are written. `src/verify.py` does not exist, so that test file fails at import |
+| 3. `verify` command (`src/cli.py`) | Not started |
+| 4. Documentation and independent review | Not started |
 
-Proposals for the design (none approved):
-
-1. Replay each line: rebuild `Task`, `Agent`, `PolicyConfig` from it, run the same path as `_run` (`src/cli.py:108-159`), rebuild the record with `build_evidence_entry` (`src/evidence.py:68`), compare every key except `timestamp`. Move the shared path into one function so `allocate` and `verify` cannot drift.
-2. Read the log in order and build `History` as `read_history` does (`src/memory.py:72-105`), so the `falling_behind` window is right. Also check that each `balances_before` matches the previous carry-over line.
-3. Write nothing and take no lock. A cut last line is a failure to report.
-4. Be stricter than the writer on input: reject repeated JSON keys (`_unique_object`, `src/loader.py:23`) and duplicate ids.
-5. State the limits plainly: an edit that also recomputes every derived value passes, and allocator bugs are reproduced, not found. `run_digest` covers policy, tasks, agents, assignments and `balances_before`, so an optional `--digest` value kept from the original output would catch edits to those.
-6. Keep log lines written by released versions as test fixtures. Raise `ALLOCATOR_VERSION` (`src/evidence.py:21`) when recorded values change, not only assignments.
-
-Decisions the owner has to make, with the suggestion from research:
-
-- **Lines that cannot be checked** (schema 1, or another `allocator_version`): exit 0, or a separate non-zero code? Suggested: exit 0 only if everything was checked and matched, 1 for a mismatch or unreadable line, 3 if nothing is wrong but something could not be checked. Exit 0 would let a deleted field pass quietly.
-- **First carry-over line with a non-empty `balances_before`** (earlier lines removed or log rotated): suggested: fail.
-- **`--digest` option:** suggested: include it.
-
-What the chain check cannot see: removal of a non-carry-over line, or of a carry-over line that left every balance unchanged.
+No `verify` command exists yet on any branch. Nothing is stubbed or faked.
 
 ## 3. Environment and Verification Baseline
 
@@ -70,7 +54,7 @@ This bootstrap was not run at the pause; the checks used the system interpreters
 
 Versions used: Python 3.12.8 (click 8.3.1, PyYAML 6.0.3, pytest 9.0.2), Python 3.8.2 (click 8.1.8, PyYAML 6.0.2, pytest 8.3.5), ruff 0.15.2, mypy 1.20.1.
 
-### Results at the pause
+### Results on `main`
 
 | Command | Result |
 |---|---|
@@ -91,12 +75,12 @@ None. The CLI needs no environment variables, `.env` keys, ports, databases, net
 
 ## 4. Known Blockers, Risks and Traps
 
-No failing tests and no blockers.
+No blockers. `main` has no failing tests. `feat/verify-command` has one test file that fails at import on purpose (section 2), and pytest then runs nothing, so use `--ignore=tests/test_verify.py` for the rest.
 
 ### Remote sync and publication (2026-12-27)
 
 - **Order of publication.** `forgejo` is the source of truth and GitHub is downstream only. Nothing may be pushed to GitHub before it is on `forgejo`, and never pull from GitHub into this repository unattended. Push with `git push forgejo main` first, then `git push origin main`.
-- **Publication to GitHub:** approved by the owner on 2026-12-27 for `main`, after a leak audit of all history. Each later push needs its own approval.
+- **Publication to GitHub:** approved by the owner on 2026-12-27 for `main`, after a leak audit of all history, and again at the end of that day. Each later push needs its own approval.
 - **Audit result:** no tokens, keys, passwords, webhooks, private IP addresses, home paths, mount paths or secret files. The one point raised, commit author metadata, was already public. `gitleaks` and `trufflehog` were not installed.
 - **Expected, not findings:** the owner's name in `LICENSE` and `DISCLAIMER.md`; a made-up hostname in `tests/test_demo_leakscan.py`; an automated co-author address in commit messages.
 - **Clutter in history:** commit `bb69d99` added 15 `.pyc` files that embed only a temporary build path.
@@ -104,7 +88,7 @@ No failing tests and no blockers.
 
 ### Open defects (details: `AUDIT_AND_PLAN.md` section 29)
 
-- A run appended after a cut log line is glued to it and cannot be parsed, exit 0 (S-05). This will affect `verify`.
+- A run appended after a cut log line is glued to it and cannot be parsed, exit 0 (S-05). `verify` will report such a line as failed.
 - `--log ""` records nothing and says nothing (F-14).
 - Stdout closed early: exit 1, no message, no record (T-02).
 - Unquoted YAML ids are rewritten: `007` becomes `7` (S-04).
@@ -130,20 +114,15 @@ No failing tests and no blockers.
 
 ## 5. Ordered Next Actions (Resume Queue)
 
-- [ ] **P0, Task #1: write the step 3 design and get it approved.**
-  - **Goal:** a design for `python -m src verify --log <file>` that the owner can approve or change. No product code.
-  - **Files to edit:** new `docs/superpowers/specs/<today>-verify-command-design.md`, following the shape of `docs/superpowers/specs/2026-12-26-carry-over-memory-design.md`. Start from section 2 above.
-  - **Acceptance:** the command below exits 0, and the owner approves the three decisions. Approval is the real gate.
+First: `git switch feat/verify-command`.
 
-    ```bash
-    f=$(ls docs/superpowers/specs/*-verify-command-design.md) &&
-    grep -q '^## Approaches' "$f" && grep -q '^## Decisions for the owner' "$f" &&
-    grep -q '^## Done when' "$f" && python3 -m pytest tests/ -q
-    ```
-
-- [ ] **P1:** once approved, build `verify` test first on a new local branch. Update `README.md`, `SPEC.md` and `AUDIT_AND_PLAN.md`. Proof: `python3 -m pytest tests/ -q` and `python3 -m scripts.check_shares`.
+- [ ] **P0, Task #1: write `src/verify.py`** (plan task 2).
+  - **Goal:** `verify_log(path, digest=None)` as the plan describes it. Do not edit the tests to fit the code.
+  - **Proof:** `python3 -m pytest tests/test_verify.py -q` passes, then the whole suite on Python 3.12 and 3.8.
+- [ ] **P0:** plan tasks 3 and 4: the command line, documentation, independent review.
+- [ ] **P1:** settle one change to the approved design. It says that after an unreadable line, later carry-over lines are replayed for assignments only. Proposed: compare every field except the label, and skip the chain check. Those lines still count as not checked.
 - [ ] **P1:** ask whether later commits should use GitHub's private email address.
-- [ ] **P1:** ask whether to fix S-05 (start a new line when the log does not end with one) before or with `verify`. Proof: a truncated-log test that fails first.
+- [ ] **P1:** ask whether to fix S-05 (start a new line when the log does not end with one). Proof: a truncated-log test that fails first.
 - [ ] **P2:** record the demo media again; then `python3 -m scripts.demo.verify`.
 - [ ] **P2:** add the `.gitignore` patterns listed in section 4, fix F-14, add CI.
 - [ ] **P2:** the rest of `AUDIT_AND_PLAN.md` section 29.
@@ -156,13 +135,15 @@ Read HANDOFF_STATE.md and README.md in this repository.
 Then verify the baseline before changing anything:
   git rev-parse --show-toplevel
   git status --short
-  git log -n 3 --oneline
-  python3 -m pytest tests/ -q
-Compare with sections 1 and 3 of HANDOFF_STATE.md and tell me about any difference.
-You should be on branch main. The forgejo remote is the source of truth and
-origin (GitHub) is a downstream copy: see section 4.
+  git fetch forgejo
+  git switch feat/verify-command
+  git log -n 5 --oneline
+  python3 -m pytest tests/ -q --ignore=tests/test_verify.py
+Expect 408 passed. Compare with HANDOFF_STATE.md and tell me about any difference.
+The forgejo remote is the source of truth and origin (GitHub) is a downstream
+copy: see section 4.
 
-Then start Task #1 in section 5: write the design for the verify command.
-Stop for my approval of the design before writing product code.
-Do not commit or push unless I ask. Do not use em dashes.
+Then read the verify command design and plan under docs/superpowers/ and continue
+at plan task 2. The design is approved: build test first.
+Do not push unless I ask. Do not use em dashes.
 ```
