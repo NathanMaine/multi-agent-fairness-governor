@@ -1,5 +1,7 @@
 # Explain Each Run Implementation Plan
 
+Status: all four tasks are done and on `main`. The boxes below were never ticked. This is history; where it differs from the code, the code is right.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Output and evidence that say what each agent's share was, what it got and why the label is what it is.

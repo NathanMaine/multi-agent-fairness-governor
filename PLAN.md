@@ -1,5 +1,7 @@
 # Plan
 
+History: the checklist for the first slice, which is complete. Later work is in `AUDIT_AND_PLAN.md` and `docs/superpowers/`; current state is in `HANDOFF_STATE.md`. Two differences from the text below: the evidence log is JSONL only (no CSV), and there are more fairness labels than three.
+
 - [x] Baseline documentation: README, DISCLAIMER, SPEC, constitution.
 - [x] Define data shapes and validation for tasks, agents, policy configs, allocations, metrics, and evidence entries.
 - [x] Implement input loaders for tasks/agents/policy (JSON/YAML) with clear errors.

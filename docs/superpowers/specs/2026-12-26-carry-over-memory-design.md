@@ -1,6 +1,6 @@
 # Design: remember across runs
 
-Status: approved with the three decisions below as proposed, and implemented on `feat/carry-over-memory`. Size: a small change with a delicate core, because it alters who gets which task and keeps state between runs.
+Status: approved with the three decisions below as proposed, implemented, and on `main` at `95db47a`. Size: a small change with a delicate core, because it alters who gets which task and keeps state between runs.
 
 ## Why
 
@@ -82,7 +82,7 @@ With `--carry-over` only:
 - `run_digest` also covers `balances_before`,
 - standard error names agents that are falling behind.
 
-The record holds `balances_before`, so step 3 can replay one line without reading the ones before it.
+The record holds `balances_before`, so step 3 can replay one line's assignments and balances without reading the ones before it. The `falling_behind` label is the exception: it looks back over earlier runs, so checking it needs the earlier lines.
 
 ## When the log is not trustworthy
 

@@ -1,5 +1,7 @@
 # Carry-over Memory Implementation Plan
 
+Status: all four tasks are done and on `main` at `95db47a`. The boxes below were never ticked. This is history; where it differs from the code, the code is right (for example, the lock error is `LockError`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `--carry-over` remembers what each agent is owed, using the evidence log.

@@ -69,7 +69,7 @@ Example:
 Agents are the workers receiving tasks. For the first slice:
 
 - `agent_id` (string)
-- `weight` (numeric, for weighted fairness; default 1)
+- `weight` (numeric, for weighted fairness; default 1). Implemented as a whole number of at least 1.
 - `capacity` (max tasks for this run; optional)
 
 Example:
@@ -86,7 +86,7 @@ Example:
 
 For the first slice, a simple JSON or YAML structure describing:
 
-- `strategy`: e.g., `weighted_round_robin` or `fair_share`
+- `strategy`: e.g., `weighted_round_robin` or `fair_share` (`fair_share` is [NOT IMPLEMENTED] and is rejected)
 - `respect_priority` (boolean)
 - Optional `max_skew_ratio` (e.g., 2.0 meaning a split more than 2x away from the best achievable one is labelled `strong_imbalance`).
 
@@ -113,7 +113,7 @@ The governor produces an allocation list of task → agent assignments:
 ]
 ```
 
-or a structure keyed by agents:
+or a structure keyed by agents ([NOT IMPLEMENTED]; only the list form is produced):
 
 ```json
 {
@@ -157,7 +157,7 @@ The summary can be returned as JSON and/or a short human-readable paragraph.
 
 ### 3.6 Evidence Log (Output)
 
-Each allocation run appends an entry to an evidence log in JSONL or CSV, e.g.:
+Each allocation run appends an entry to an evidence log in JSONL or CSV, e.g. (implemented as JSONL only, and only when `--log` is given):
 
 - `timestamp`
 - `policy_id` or hash of policy configuration

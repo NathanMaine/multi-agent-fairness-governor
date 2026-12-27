@@ -1,7 +1,7 @@
 # Audit and Remediation Plan
 
 Audit date: 2026-12-23. Audited commit: `4558dce` (main). Work branch: `fix/audit-remediation`.
-Status: all five selected P1 findings are fixed and verified (section 6). Follow-up changes are in sections 7 to 11. A second pass, with the latest test count, is in sections 12 to 17. A third pass, which found no P0 or P1, is in sections 19 to 24.
+Status: all five selected P1 findings are fixed and verified (section 6). Follow-up changes are in sections 7 to 11. A second pass, with the latest test count, is in sections 12 to 17. A third pass, which found no P0 or P1, is in sections 19 to 24. Follow-ups after it are in sections 26 to 28, and the open items as of the pause are in section 29.
 
 ## 1. Platform Intent and Definition of Good and Successful Completion
 
@@ -374,3 +374,23 @@ Approved by the owner. Design: `docs/superpowers/specs/2026-12-26-carry-over-mem
 - **Locking.** Carry-over runs hold `<log>.lock`. Runs without the option still write unlocked.
 
 Still open: there is no command that checks a logged run, a carry-over run reads the whole log, and the media in `docs/demo/` shows the earlier output.
+
+## 29. Pause State: Open Items at `95db47a`
+
+Earlier sections are a dated record and are not rewritten. This is their state when work paused. No code changed in this pass.
+
+| Item | State | How it was checked |
+|---|---|---|
+| F-07, S-09 (unknown and repeated keys) | Resolved by `aa092d4` | A repeated `capacity` exits with one line |
+| D-11, D-12 | Resolved in sections 27 and 28 | Records carry `allocator_version`; `max_skew_ratio` acts through `--carry-over` |
+| T-01 (byte order mark) | Open | Reproduced |
+| T-02 (closed output pipe) | Open | Reproduced: exit 1, no message, no record |
+| S-04 (YAML ids `007`, `1:30`) | Open | Reproduced: `7`, `90` |
+| S-05, F-12 (record glued to a cut line; no lock without `--carry-over`) | Open | Reproduced the glued line, exit 0 |
+| F-14 (`--log ""`) | Open | Reproduced: exit 0, no message |
+| S-08 (PNG with trailing bytes) | Open | Reproduced `struct.error` |
+| S-06, S-07, S-11 (privacy check and demo capture) | Open | Read in the code, not run |
+| S-10 (`.DS_Store` and `.env*` not ignored) | Open | `.gitignore`; `.DS_Store` fails the privacy check now |
+| F-08 (`--out` not atomic) | Open | Read in `src/cli.py` |
+| F-09 (fixtures) | Partly: YAML loading is tested, no YAML or expected-output fixtures | `fixtures/`, `tests/` |
+| F-10 (CI), F-11 (`fair_share` in `SPEC.md`) | Open; `SPEC.md` now says it is not implemented | No `.github/`; `SPEC.md` 3.3 |

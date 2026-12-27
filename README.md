@@ -44,7 +44,10 @@ Working prototype, last updated December 2026. The first slice in `SPEC.md` sect
 - [x] Evidence log that records each run in full
 - [x] 408 tests, plus a share-bound search in `scripts/check_shares.py`
 - [x] One-command demo on synthetic data with a privacy check
+- [ ] A command that checks a logged run (not designed yet)
 - [ ] Continuous integration
+
+Work is paused. [`HANDOFF_STATE.md`](HANDOFF_STATE.md) says where to resume.
 
 ## What's new
 
@@ -69,7 +72,7 @@ Rejected runs in action, ending with the shared-file case:
 
 ### What changed in December 2026
 
-There have been three audit passes and a follow-up ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)). The first two passes led to fixes and three changes in how fairness works. The third found nothing serious and changed no behavior. The follow-up added the key checks and removed the spec-kit files.
+There have been three audit passes and three follow-ups ([`AUDIT_AND_PLAN.md`](AUDIT_AND_PLAN.md)). The first two passes led to fixes and three changes in how fairness works. The third found nothing serious and changed no behavior. The follow-ups added the key checks and removed the spec-kit files, then made each run explain itself, then added memory across runs.
 
 **Behavior you may notice if you used an earlier version:**
 
@@ -107,7 +110,7 @@ flowchart TD
     T --> C
     A --> C
     P --> C
-    C -->|missing input or one file used twice| X(["exit 2, nothing written"])
+    C -->|bad option, missing input or one file used twice| X(["exit 2, nothing written"])
     C --> L
     L -->|invalid input| E(["exit 1, one-line error, nothing written"])
     L -->|all three valid| AL
@@ -118,6 +121,8 @@ flowchart TD
     R --> J[("evidence log, append only")]
     J -.->|only with --carry-over| MEM
     MEM -.->|balances| AL
+    M -.->|only with --carry-over| MEM
+    MEM -.->|label and balance fields| O
 ```
 
 | Subsystem | Takes in | Does | Hands on |
@@ -151,10 +156,16 @@ sequenceDiagram
             C-->>U: one-line error, exit 1
         else all valid
             L-->>C: typed objects
+            opt --carry-over
+                C->>F: take the lock and read the log (memory.py)
+            end
             C->>A: run_allocation
             A-->>C: decisions and unassigned ids
             C->>M: compute_metrics
             M-->>C: ratios, agent rows and label
+            opt --carry-over
+                C->>C: new balances and label (memory.py)
+            end
             C->>E: run_digest
             alt --out given
                 C->>F: write the result file
@@ -245,7 +256,7 @@ The test suite and a shorter run of the share-bound search, executed during the 
 
 ### Prerequisites
 
-- Python 3.8+ (tested on 3.8, 3.9, 3.12 and 3.13; click 8.0.0 and newer releases)
+- Python 3.8+. The current 408 tests were run on 3.8 and 3.12. Versions 3.9 and 3.13, and click 8.0.0, were last run with a smaller suite, before the label and memory changes.
 - Dependencies: `click`, `pyyaml`, `pytest`
 
 ### Install
@@ -253,6 +264,8 @@ The test suite and a shorter run of the share-bound search, executed during the 
 ```bash
 pip install -r requirements.txt
 ```
+
+The CLI needs no environment variables, services or network. If you use a virtual environment, create it outside the repository: the privacy check below also reads untracked files.
 
 ### Run the CLI
 
@@ -393,7 +406,7 @@ To run only the privacy, link and size check:
 python -m scripts.demo.verify
 ```
 
-It compares with `origin/main` unless `--base` names another revision, which must exist. Without `ffprobe` it skips the GIF and video metadata tags and does not say so.
+It reads this page, `docs/`, `scripts/demo/`, and every changed or untracked file that git does not ignore, so a stray binary such as `.DS_Store` fails it. It compares with `origin/main` unless `--base` names another revision, which must exist. Without `ffprobe` it skips the GIF and video metadata tags and does not say so.
 
 ## Allocation Algorithm
 
@@ -459,6 +472,7 @@ See `SPEC.md` for detailed requirements.
 
 ## Known limitations
 
+- No command checks a logged run against its own record.
 - Without `--carry-over`, `max_skew_ratio` does not change the label on CLI runs, and each run stands alone, so repeated one-task runs go to the same agent.
 - `--carry-over` counts tasks only, not priorities or sizes, so a repaid agent may get low-priority work.
 - Balances follow agent ids. A renamed agent starts at zero and its old balance stays in the log. Runs without the option are not counted.
@@ -482,10 +496,14 @@ Open decisions and the rest of the backlog are in [`AUDIT_AND_PLAN.md`](AUDIT_AN
 
 ## How this repo is structured
 
+- `HANDOFF_STATE.md` -- where work paused and what to do next
 - `SPEC.md` -- detailed specification for this prototype
 - `AUDIT_AND_PLAN.md` -- audit findings, fixes, backlog and open decisions
 - `DISCLAIMER.md` -- IP and usage disclaimer
 - `memory/constitution.md` -- constraints/instructions for IDE agents
+- `PLAN.md` and `TASKS.md` -- checklists for the first slice, kept as history
+- `docs/superpowers/` -- designs (`specs/`) and implementation plans (`plans/`) for later changes
+- `requirements.txt` and `scripts/demo/requirements.txt` -- dependencies for the CLI and for the demo
 - `src/` -- Python implementation
   - `models.py` -- dataclasses for Task, Agent, PolicyConfig, AllocationDecision, AllocationMetrics, EvidenceEntry
   - `loader.py` -- JSON/YAML input loaders with validation

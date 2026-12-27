@@ -1,6 +1,6 @@
 # Design: explain each run
 
-Status: approved and implemented. Size: a small change.
+Status: approved, implemented, and on `main`. Size: a small change.
 
 ## Why
 
